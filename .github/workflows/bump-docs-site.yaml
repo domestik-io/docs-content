@@ -15,12 +15,12 @@ jobs:
   bump:
     name: Open the docs-content bump PR in docs-site
     runs-on: ubuntu-latest
-    env:
-      DOCS_BOT_APP_ID: ${{ secrets.DOCS_BOT_APP_ID || vars.DOCS_BOT_APP_ID }}
-      DOCS_BOT_PRIVATE_KEY: ${{ secrets.DOCS_BOT_PRIVATE_KEY }}
     steps:
       - name: Check the GitHub App credentials
         id: credentials
+        env:
+          DOCS_BOT_APP_ID: ${{ secrets.DOCS_BOT_APP_ID || vars.DOCS_BOT_APP_ID }}
+          DOCS_BOT_PRIVATE_KEY: ${{ secrets.DOCS_BOT_PRIVATE_KEY }}
         run: |
           if [ -z "$DOCS_BOT_APP_ID" ] || [ -z "$DOCS_BOT_PRIVATE_KEY" ]; then
             echo "::notice::DOCS_BOT_APP_ID/DOCS_BOT_PRIVATE_KEY not set: skipping the docs-site bump"
@@ -34,8 +34,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ env.DOCS_BOT_APP_ID }}
-          private-key: ${{ env.DOCS_BOT_PRIVATE_KEY }}
+          app-id: ${{ secrets.DOCS_BOT_APP_ID || vars.DOCS_BOT_APP_ID }}
+          private-key: ${{ secrets.DOCS_BOT_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: docs-site
 
@@ -46,7 +46,6 @@ jobs:
           repository: ${{ github.repository_owner }}/docs-site
           token: ${{ steps.app-token.outputs.token }}
           submodules: true
-          fetch-depth: 0
 
       - name: Bump the docs-content submodule and open the PR
         if: steps.credentials.outputs.enabled == 'true'
@@ -69,8 +68,9 @@ jobs:
           git push --force origin bump/docs-content
           title="chore(content): bump docs-content to $short"
           body="Bumps the docs-content submodule to ${SHA} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA})."
-          if gh pr view bump/docs-content --json number >/dev/null 2>&1; then
-            gh pr edit bump/docs-content --title "$title" --body "$body"
+          open_pr=$(gh pr list --head bump/docs-content --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open_pr" ]; then
+            gh pr edit "$open_pr" --title "$title" --body "$body"
           else
             gh pr create --base main --head bump/docs-content --title "$title" --body "$body"
           fi
