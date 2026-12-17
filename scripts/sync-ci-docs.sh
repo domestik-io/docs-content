@@ -3,7 +3,7 @@
 #
 # Usage : scripts/sync-ci-docs.sh [--dest <dossier>] <tag>
 #   <tag>     tag de domestik-ci à copier (ex. v1.2.0)
-#   --dest    dossier de destination (défaut : content/fr/ci/reference ; sert à check-ci-docs)
+#   --dest    dossier de destination (défaut : fr/ci/reference ; sert à check-ci-docs)
 # Variable : DOMESTIK_CI_REPO surcharge l'URL du dépôt (test avec un clone local).
 #
 # Copie docs/components/*.md (hors _template.md) et docs/guide-surcharge.md à plat dans la
