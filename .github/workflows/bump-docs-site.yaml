@@ -1,0 +1,76 @@
+name: Bump docs-site
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-docs-site
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open the docs-content bump PR in docs-site
+    runs-on: ubuntu-latest
+    env:
+      DOCS_BOT_APP_ID: ${{ secrets.DOCS_BOT_APP_ID || vars.DOCS_BOT_APP_ID }}
+      DOCS_BOT_PRIVATE_KEY: ${{ secrets.DOCS_BOT_PRIVATE_KEY }}
+    steps:
+      - name: Check the GitHub App credentials
+        id: credentials
+        run: |
+          if [ -z "$DOCS_BOT_APP_ID" ] || [ -z "$DOCS_BOT_PRIVATE_KEY" ]; then
+            echo "::notice::DOCS_BOT_APP_ID/DOCS_BOT_PRIVATE_KEY not set: skipping the docs-site bump"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create the GitHub App token
+        if: steps.credentials.outputs.enabled == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ env.DOCS_BOT_APP_ID }}
+          private-key: ${{ env.DOCS_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: docs-site
+
+      - name: Check out docs-site
+        if: steps.credentials.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/docs-site
+          token: ${{ steps.app-token.outputs.token }}
+          submodules: true
+          fetch-depth: 0
+
+      - name: Bump the docs-content submodule and open the PR
+        if: steps.credentials.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          short="${SHA:0:7}"
+          git config user.name "docs-bot"
+          git config user.email "docs-bot@users.noreply.github.com"
+          git switch -C bump/docs-content
+          git -C docs-content fetch origin
+          git -C docs-content checkout "$SHA"
+          if git diff --quiet -- docs-content; then
+            echo "::notice::docs-site already points to $short: nothing to bump"
+            exit 0
+          fi
+          git add docs-content
+          git commit -m "chore(content): bump docs-content to $short"
+          git push --force origin bump/docs-content
+          title="chore(content): bump docs-content to $short"
+          body="Bumps the docs-content submodule to ${SHA} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA})."
+          if gh pr view bump/docs-content --json number >/dev/null 2>&1; then
+            gh pr edit bump/docs-content --title "$title" --body "$body"
+          else
+            gh pr create --base main --head bump/docs-content --title "$title" --body "$body"
+          fi

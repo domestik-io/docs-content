@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: make check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the tools image
+        run: docker compose build tools
+      # Same container and same command as locally. check-freshness runs here, so its warnings show on the run.
+      - name: make check
+        run: make check
+      - name: make check-ci-docs
+        run: make check-ci-docs
