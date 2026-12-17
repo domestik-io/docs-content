@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Vérifie le frontmatter des pages (fr/, en/, macros/, templates/).
 
-Champs obligatoires : title, description, tags (non vides), dates.posted et dates.validation
+Pages, champs obligatoires : title, description, tags (non vides), dates.posted et dates.validation
 (YYYY-MM-DD, dates calendaires valides, validation >= posted).
+Macros (macros/) : macro (égal au nom du fichier) et description, rien d'autre d'obligatoire.
 Usage : tools/check-frontmatter.py [racine]   (défaut : .)
 """
 import sys

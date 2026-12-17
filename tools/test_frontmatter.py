@@ -73,6 +73,20 @@ class FrontmatterTest(unittest.TestCase):
             read_frontmatter(p)
         self.assertTrue(any(str(p) in e for e in check_page(p)))
 
+    def test_accepts_macro_frontmatter(self):
+        f = tmpdir(self) / "macros" / "ma-macro.mdx"
+        f.parent.mkdir()
+        f.write_text("---\nmacro: ma-macro\ndescription: Une macro.\n---\n\nTexte.\n", encoding="utf-8")
+        self.assertEqual(check_page(f), [])
+
+    def test_rejects_macro_with_wrong_id_or_missing_description(self):
+        f = tmpdir(self) / "macros" / "ma-macro.mdx"
+        f.parent.mkdir()
+        f.write_text("---\nmacro: autre\n---\n\nTexte.\n", encoding="utf-8")
+        errs = check_page(f)
+        self.assertTrue(any("autre" in e for e in errs), errs)
+        self.assertTrue(any("description" in e for e in errs), errs)
+
     def test_page_files_scope(self):
         root = tmpdir(self)
         for rel in ("fr/a.mdx", "en/b.md", "macros/c.md", "templates/d.mdx",

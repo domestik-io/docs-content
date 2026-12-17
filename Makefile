@@ -6,7 +6,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-CHECKS := lint-md frontmatter links test-tools
+CHECKS := lint-md frontmatter macros freshness links test-tools
 RUN := docker compose run --rm tools make
 
 # Tag de domestik-ci dont fr/ci/reference/ est la copie.
@@ -21,6 +21,12 @@ lint-md: ## markdownlint sur les *.md et *.mdx
 
 frontmatter: ## Frontmatter des pages
 	$(RUN) frontmatter-in-container
+
+macros: ## Appels <Macro id>, balises JSX interdites, macros inutilisées
+	$(RUN) macros-in-container
+
+freshness: ## Avertit pour les pages validées il y a plus de 6 mois (n'échoue jamais)
+	$(RUN) freshness-in-container
 
 links: ## Liens relatifs et ancres (lychee hors ligne)
 	$(RUN) links-in-container
@@ -40,6 +46,12 @@ lint-md-in-container:
 
 frontmatter-in-container:
 	python3 tools/check-frontmatter.py .
+
+macros-in-container:
+	python3 tools/check-macros.py .
+
+freshness-in-container:
+	python3 tools/check-freshness.py
 
 links-in-container:
 	lychee --offline --include-fragments --no-progress '**/*.md' '**/*.mdx'

@@ -64,12 +64,26 @@ def page_files(root: Path) -> list[Path]:
     )
 
 
+def _check_macro(path: Path, fm: dict) -> list[str]:
+    """Une macro n'est pas une page : frontmatter `macro: <id>` (nom du fichier) et `description`."""
+    errs = []
+    for f in ("macro", "description"):
+        v = fm.get(f)
+        if not isinstance(v, str) or not v.strip():
+            errs.append(f"{path}: champ '{f}' manquant ou vide")
+    if isinstance(fm.get("macro"), str) and fm["macro"] and fm["macro"] != Path(path).stem:
+        errs.append(f"{path}: 'macro' = {fm['macro']!r} ne correspond pas au nom du fichier ({Path(path).stem!r})")
+    return errs
+
+
 def check_page(path: Path) -> list[str]:
     """Liste des erreurs de frontmatter de la page (vide si valide)."""
     try:
         fm = read_frontmatter(path)
     except FrontmatterError as e:
         return [str(e)]
+    if Path(path).parent.name == "macros":
+        return _check_macro(path, fm)
     errs = []
     for f in ("title", "description", "tags"):
         v = fm.get(f)
