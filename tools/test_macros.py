@@ -94,6 +94,16 @@ class MacrosTest(unittest.TestCase):
         errors, _ = check_macros(root)
         self.assertTrue(any("macros/attention-secrets.mdx" in e and "autre" in e for e in errors), errors)
 
+    def test_rejects_data_id_attribute(self):
+        root = repo(self, {"fr/a.mdx": '<Macro data-id="attention-secrets" />\n'})
+        errors, _ = check_macros(root)
+        self.assertTrue(errors, errors)
+
+    def test_rejects_extra_attribute(self):
+        root = repo(self, {"fr/a.mdx": '<Macro id="attention-secrets" class="x" />\n'})
+        errors, _ = check_macros(root)
+        self.assertTrue(any("class" in e for e in errors), errors)
+
     def test_warns_on_unused_macro(self):
         root = repo(self, {"fr/a.mdx": "Aucune macro ici.\n"})
         errors, warnings = check_macros(root)

@@ -14,7 +14,7 @@ Chaque type a un modèle dans `templates/` : copiez-le, puis remplacez le texte.
 - FAQ (`templates/faq.mdx`) : questions courtes, réponse en quelques lignes avec un lien.
 - Tutoriel (`templates/tutorial.mdx`) : on construit quelque chose de bout en bout, avec un objectif, des étapes et un récapitulatif.
 
-Le dossier `templates/` n'est pas publié, mais ses fichiers passent les mêmes contrôles que les pages.
+Le dossier `templates/` n'est pas publié, parce que le site ne charge que `fr/**` : ne déplacez rien de `templates/` sous `fr/`. Ses fichiers passent les mêmes contrôles que les pages.
 
 ## Organisation
 

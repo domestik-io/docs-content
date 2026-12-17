@@ -9,7 +9,8 @@ COMMENT = re.compile(r"\{/\*.*?\*/\}", re.DOTALL)
 INLINE_CODE = re.compile(r"(`+)[^`\n]*?\1")
 # Balise JSX ou HTML : `<Nom ...>`, `<Nom />` ou `</Nom>`. Les autoliens (`<https://…>`) et les `<` isolés ne correspondent pas.
 TAG = re.compile(r"<(/?)([A-Za-z][\w.]*)(?=[\s/>])([^>]*)>")
-ID_ATTR = re.compile(r"""\bid=(?:"([^"]*)"|'([^']*)')""")
+ID_ATTR = re.compile(r"""(?<![\w-])id=(?:"([^"]*)"|'([^']*)')""")
+ATTR_NAME = re.compile(r"""([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')""")
 
 
 def _blank(match: re.Match) -> str:
@@ -74,7 +75,11 @@ def check_macros(root: Path) -> tuple[list[str], list[str]]:
             elif closing or not attrs.rstrip().endswith("/"):
                 errors.append(f"{rel}:{line}: écrire l'appel sous la forme <Macro id=\"…\" />")
             else:
+                others = [n for n in ATTR_NAME.findall(attrs) if n != "id"]
                 found = ID_ATTR.search(attrs)
+                if others:
+                    errors.append(f"{rel}:{line}: <Macro> n'accepte que l'attribut id (trouvé : {', '.join(others)})")
+                    continue
                 macro_id = (found.group(1) if found.group(1) is not None else found.group(2)) if found else None
                 if not macro_id:
                     errors.append(f"{rel}:{line}: <Macro> sans attribut id")

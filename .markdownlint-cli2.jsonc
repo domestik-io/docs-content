@@ -9,9 +9,7 @@
     // MD024 : deux titres identiques sont permis sous des parents différents (Cause / Solution par symptôme).
     "MD024": { "siblings_only": true },
     // MD033 : la seule balise permise est l'appel de macro, vérifié par tools/check-macros.py.
-    "MD033": { "allowed_elements": ["Macro"] },
-    // MD041 : une macro est un fragment sans titre (son frontmatter n'a pas de title).
-    "MD041": false
+    "MD033": { "allowed_elements": ["Macro"] }
   },
   "globs": ["**/*.md", "**/*.mdx"],
   "ignores": [
