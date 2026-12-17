@@ -1,0 +1,16 @@
+{
+  // Règles par défaut de markdownlint, sauf ajustements ci-dessous.
+  "config": {
+    "default": true,
+    // MD013 (longueur de ligne) : documentation en prose française, une phrase par ligne.
+    "MD013": false,
+    // MD060 (style des colonnes de tableau) : désactivée, les tableaux gardent la forme courante de GFM.
+    "MD060": false
+  },
+  "globs": ["**/*.md", "**/*.mdx"],
+  "ignores": [
+    "node_modules/**",
+    // Copie générée par la synchronisation de la référence CI : non retouchée.
+    "fr/ci/reference/**"
+  ]
+}
