@@ -1,3 +1,5 @@
+<!-- markdownlint-disable MD041 -->
+
 ## Résumé
 
 <!-- Ce que la PR ajoute ou corrige, en une ou deux phrases. -->
