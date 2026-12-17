@@ -10,6 +10,8 @@ make check
 
 The only prerequisite is Docker. Every check (markdownlint, frontmatter, links with lychee, unit tests of the Python tools) runs in the `tools` container defined by `Dockerfile` and `compose.yaml`. You can also run one check at a time: `make lint-md`, `make frontmatter`, `make links` or `make test-tools`.
 
+`fr/ci/reference/` is generated from [domestik-io/domestik-ci](https://github.com/domestik-io/domestik-ci). `make sync-ci-docs [CI_TAG=v1.2.0]` regenerates it, and `make check-ci-docs` checks it against the tag in `fr/ci/reference/.ci-tag`. Both need network access, and `check-ci-docs` is not part of `make check`.
+
 ## Licenses
 
 The content is licensed under [CC BY 4.0](LICENSE). The Domestik name and logo are excluded from that license and covered by [LICENSE-BRAND](LICENSE-BRAND).

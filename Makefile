@@ -9,7 +9,10 @@ SHELL := /bin/bash
 CHECKS := lint-md frontmatter links test-tools
 RUN := docker compose run --rm tools make
 
-.PHONY: check $(CHECKS) $(addsuffix -in-container,$(CHECKS))
+# Tag de domestik-ci dont fr/ci/reference/ est la copie.
+CI_TAG ?= v1.2.0
+
+.PHONY: check $(CHECKS) $(addsuffix -in-container,$(CHECKS)) sync-ci-docs check-ci-docs sync-ci-docs-in-container check-ci-docs-in-container
 
 check: $(CHECKS) ## Tous les contrôles, dans le conteneur
 
@@ -25,6 +28,12 @@ links: ## Liens relatifs et ancres (lychee hors ligne)
 test-tools: ## Tests unitaires des outils Python
 	$(RUN) test-tools-in-container
 
+sync-ci-docs: ## Régénère fr/ci/reference/ depuis domestik-ci au tag CI_TAG (défaut v1.2.0 ; réseau requis)
+	docker compose run --rm tools make sync-ci-docs-in-container CI_TAG=$(CI_TAG)
+
+check-ci-docs: ## Échoue si fr/ci/reference/ diffère d'une synchronisation fraîche au tag de .ci-tag (réseau requis, hors make check)
+	$(RUN) check-ci-docs-in-container
+
 # Cibles exécutées dans le conteneur.
 lint-md-in-container:
 	markdownlint-cli2
@@ -37,3 +46,12 @@ links-in-container:
 
 test-tools-in-container:
 	python3 -m unittest discover -s tools
+
+sync-ci-docs-in-container:
+	scripts/sync-ci-docs.sh $(CI_TAG)
+
+check-ci-docs-in-container:
+	@tag=$$(cat fr/ci/reference/.ci-tag); tmp=$$(mktemp -d); trap 'rm -r "$$tmp"' EXIT; \
+	scripts/sync-ci-docs.sh --dest "$$tmp/reference" "$$tag" >/dev/null; \
+	if diff -r "$$tmp/reference" fr/ci/reference; then echo "check-ci-docs : fr/ci/reference/ conforme à domestik-ci $$tag"; \
+	else echo "check-ci-docs : fr/ci/reference/ ne correspond pas à domestik-ci $$tag : lancer make sync-ci-docs et committer"; exit 1; fi

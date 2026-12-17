@@ -1,0 +1,217 @@
+---
+title: "Surcharger un composant ou une entrée"
+description: "Le fichier CI que Domestik écrit dans votre dépôt vous appartient : comment changer une entrée du flow, remplacer un job, en ajouter ou retirer le catalogue."
+tags: ci surcharge gitlab github
+dates:
+  posted: 2026-12-16
+  validation: 2026-12-16
+---
+
+Le fichier CI de votre dépôt (`.gitlab-ci.yml` sur GitLab, `.github/workflows/domestik.yml` sur GitHub) vous appartient.
+Domestik l'écrit une seule fois, puis ne le réécrit jamais.
+Vous pouvez le modifier : changer une entrée, remplacer un job, ajouter vos jobs, ou retirer le catalogue.
+
+Cette page décrit ce que Domestik écrit, puis ce que vous pouvez changer.
+Chaque section dit si le cas est joué par les tests de bout en bout (e2e) de Domestik ou non.
+
+## Le fichier que Domestik écrit
+
+Le fichier ne contient que l'appel au flow du catalogue (`gitflow` ou `simple`), épinglé sur la version majeure `v1`.
+Tous les jobs viennent du flow.
+
+Il dépend de l'endroit où votre dépôt est hébergé.
+
+### GitLab de Domestik
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-1: creating a Project sets up the repository, the CI file, the protections and the secrets » (domestik-operator test/e2e/ci_gitflow_test.go : le fichier contient flow-gitflow@1, stack: node, prod_approval: auto)*/}
+
+```yaml
+# Ce fichier vous appartient : Domestik ne le réécrit jamais.
+# Il inclut les composants du catalogue Domestik v1.
+# Documentation et surcharges : https://docs.domestik.fr/ci
+
+include:
+  - component: gitlab.example.fr/domestik/ci/flow-gitflow@1
+    inputs:
+      stack: node
+      prod_approval: auto
+```
+
+`gitlab.example.fr` est ici une valeur d'exemple : le fichier porte l'adresse du GitLab de Domestik.
+
+### GitLab hébergé chez vous
+
+{/*e2e : lot ci-client-sim, spec « 7.13-1: a Project on the repository of the client sets up the CI there » (domestik-operator test/e2e/ci_clientsim_test.go : le fichier contient include:)*/}
+
+Votre GitLab ne peut pas lire les composants du GitLab de Domestik.
+Le fichier inclut donc le catalogue par son URL brute :
+
+```yaml
+# Ce fichier vous appartient : Domestik ne le réécrit jamais.
+# Il inclut les composants du catalogue Domestik v1.
+# Documentation et surcharges : https://docs.domestik.fr/ci
+
+include:
+  - remote: https://raw.githubusercontent.com/domestik-io/domestik-ci/v1/templates/flow-gitflow.yml
+    inputs:
+      stack: node
+      prod_approval: auto
+```
+
+### GitHub
+
+{/*e2e : lot ci-github, spec « 7.13-1: a Project on the GitHub repository sets up the workflow, the rules and the Actions data » (domestik-operator test/e2e/ci_github_test.go : le fichier contient uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1 et stack: node)*/}
+
+```yaml
+# Ce fichier vous appartient : Domestik ne le réécrit jamais.
+# Il inclut les composants du catalogue Domestik v1.
+# Documentation et surcharges : https://docs.domestik.fr/ci
+
+name: domestik
+on:
+  push:
+    branches: [main, develop, "feature/**", "release/**", "hotfix/**"]
+  pull_request:
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+jobs:
+  # Le nom du job donne le check requis : « domestik / status ».
+  domestik:
+    uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1
+    with:
+      stack: node
+      prod_approval: auto
+    secrets: inherit
+```
+
+Avec le flow Simple, le fichier appelle `simple.yml` et `on.push.branches` vaut `["**"]`.
+
+### Les entrées exposées par les flows
+
+Les deux flows, sur GitLab comme sur GitHub, n'exposent que deux entrées.
+
+| Entrée | Valeurs | Défaut | Effet |
+|---|---|---|---|
+| `stack` | `auto`, `node`, `python`, `php`, `go` | `auto` | Stack du dépôt. `auto` la détecte (`go.mod`, `composer.json`, `requirements.txt` ou `pyproject.toml`, `package.json`). Le fichier généré contient la stack déduite du gabarit du projet quand il y en a un. |
+| `prod_approval` | `auto`, `manual` | `auto` | `manual` : le déploiement en production attend une validation (voir [Mise en production](gitflow.mdx#mise-en-production)). |
+
+Les autres entrées des composants (par exemple `script` ou `image` du composant `test`) ne passent pas par le flow : pour les changer, vous surchargez le job (voir plus bas).
+
+> **Note** `spec.build.strategy` n'est pas utilisé pour l'instant : le choix est automatique (kaniko si un `Dockerfile` est présent à la racine, buildpacks sinon). L'entrée `strategy` n'est pas non plus exposée par les flows : vous ne choisissez pas kaniko ou buildpacks depuis le fichier CI.
+
+## Les évolutions arrivent par une MR ou une PR
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-5: a job overridden by the client is respected and the CI file is never rewritten » (domestik-operator test/e2e/ci_gitflow_test.go) ; lot ci-fast, spec « 7.13-6: spec.ci.flow can only be changed by the platform » (domestik-operator test/e2e/ci_test.go)*/}
+
+Quand la configuration du projet change côté Domestik (flow, version majeure du catalogue, `prodApproval`), Domestik ne touche pas à votre fichier.
+Il vous propose le nouveau fichier dans une MR (une PR sur GitHub), sur la branche `domestik/ci-flow`.
+Vous la mergez si vous l'adoptez, vous la fermez sinon.
+
+Cette proposition repart du fichier que Domestik génère, pas du vôtre : elle ne reprend pas vos surcharges.
+Si vous l'adoptez, reportez vos modifications dans le fichier proposé avant de merger.
+
+Sur un dépôt qui existait déjà et qui n'était pas vide, la première écriture passe aussi par une MR, `domestik/ci-setup` (voir [Gitflow](gitflow.mdx)). Ce cas n'est pas couvert par les tests e2e : seul le cas d'un dépôt vide ou créé par Domestik est joué.
+
+Seule la plateforme Domestik peut changer `spec.ci.flow` : une modification faite par un autre compte est refusée.
+
+## Changer une entrée du flow
+
+Les deux entrées `stack` et `prod_approval` se changent en modifiant le bloc `inputs` (GitLab) ou `with` (GitHub) du fichier, puis en mergeant la modification comme n'importe quelle autre.
+
+```yaml
+include:
+  - component: gitlab.example.fr/domestik/ci/flow-gitflow@1
+    inputs:
+      stack: python
+      prod_approval: manual
+```
+
+Cette modification directe du fichier n'est pas jouée par les tests e2e.
+Les tests jouent le chemin inverse : un changement de `prodApproval` côté Domestik produit une proposition de MR, et le fichier reste intact.
+
+> **Attention** Changer `prod_approval` dans le fichier seul ne change pas la protection de l'environnement `production` ni la condition `ProdApprovalDegraded`, que Domestik pilote depuis le réglage `spec.ci.prodApproval` du projet. Pour changer l'approbation de production, demandez à Domestik de modifier ce réglage : Domestik vous propose alors, dans une MR `domestik/ci-flow`, un fichier avec la nouvelle valeur (il ne réécrit pas le vôtre).
+
+Avec `prod_approval: manual`, tenez compte des replis décrits dans [Mise en production](gitflow.mdx#mise-en-production).
+
+## Surcharger un job (GitLab)
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-5: a job overridden by the client is respected and the CI file is never rewritten » (domestik-operator test/e2e/ci_gitflow_test.go, étape « the client overrides the script of domestik:test in .gitlab-ci.yml and merges it into develop »)*/}
+
+Les jobs du catalogue portent des noms stables : `domestik:test`, `domestik:build`, `domestik:push`… (la liste est dans la [référence du flow](reference/flow-gitflow.mdx)).
+Pour changer un job, redéfinissez-le sous le même nom dans votre fichier.
+Les clés que vous indiquez remplacent celles du catalogue ; les autres sont conservées, par exemple les règles qui décident sur quelles branches le job tourne.
+
+Exemple : faire exécuter vos propres commandes de test.
+
+1. Créez une branche `feature/…` depuis `develop` (flow Gitflow).
+2. Ajoutez le job à la fin de `.gitlab-ci.yml`, après le bloc `include` :
+
+   ```yaml
+   include:
+     - component: gitlab.example.fr/domestik/ci/flow-gitflow@1
+       inputs:
+         stack: node
+         prod_approval: auto
+
+   "domestik:test":
+     script:
+       - npm ci
+       - npm run test:ci
+   ```
+
+3. Ouvrez une MR vers `develop`. Le pipeline de la MR exécute votre `script` dans `domestik:test`.
+4. Mergez la MR. Le fichier de `main` et de `develop` n'est jamais réécrit par Domestik, y compris quand le projet est ensuite reconfiguré.
+
+Le test e2e ajoute un `script` qui affiche un repère, vérifie que `domestik:test` l'exécute dans la MR, merge dans `develop`, puis vérifie que Domestik n'a pas réécrit le fichier.
+Il ne joue pas d'autre clé que `script`, ni le flow Simple.
+
+> **Attention** Remplacer `script` retire la commande de test du composant : votre script devient seul responsable du résultat de `domestik:test`. Un job `domestik:test` qui échoue fait échouer le pipeline ; il bloque le merge si votre projet GitLab exige un pipeline réussi pour merger (Domestik règle cette protection sur `main`, voir [Gitflow](gitflow.mdx)).
+
+D'après le guide de surcharge du catalogue, d'autres clés se surchargent de la même façon (`before_script`, `variables`, `services`). Les tests e2e ne les jouent pas.
+Le détail est dans le [guide de surcharge](reference/guide-surcharge.mdx) et, pour chaque composant, dans la section « Surcharger » de sa page (par exemple [test](reference/test.mdx#surcharger)).
+
+## Ajouter un job (GitLab)
+
+Vos jobs s'ajoutent à côté de ceux du catalogue, avec un nom qui ne commence pas par `domestik:`, pour ne pas surcharger un job du catalogue sans le vouloir.
+Placez-les dans un stage existant du flow (`test` par exemple).
+Le job `domestik / status`, dernier job du pipeline, attend tous les autres : si votre job échoue, le pipeline échoue.
+
+Pour qu'il retarde aussi un déploiement, ajoutez-le aux `needs` du job de déploiement concerné.
+Redéfinir `needs` remplace la liste entière : recopiez celle du flow, qui figure dans [flow-gitflow](reference/flow-gitflow.mdx) ou [flow-simple](reference/flow-simple.mdx), puis ajoutez votre job.
+
+Ce cas n'est pas couvert par les tests e2e.
+L'exemple complet est dans le [guide de surcharge](reference/guide-surcharge.mdx).
+
+## Retirer un include ou écrire votre CI
+
+Le flow n'est qu'un assemblage des composants unitaires (`lint`, `test`, `build`, `push`, `scan`, `promote`, `deploy`, `changelog`, `release-tag`, `branch-rules`).
+Vous pouvez retirer l'include du flow et inclure seulement les composants que vous voulez, avec vos propres règles, ou écrire entièrement votre pipeline.
+
+Pour garder les déploiements automatiques, votre pipeline doit continuer à faire deux choses : publier une image dans le registre du projet, puis mettre à jour `envs/<env>/image.yaml` dans le dépôt de configuration.
+C'est ce que font les composants `push` et `deploy`.
+Le check `domestik / status` reste le seul check requis pour merger sur GitHub : si votre pipeline ne le produit plus, le merge reste bloqué.
+
+Ces cas ne sont pas couverts par les tests e2e.
+Si vous écrivez tout vous-même, vous perdez aussi les contrôles du flow (`domestik:branch-rules`, promotion sans reconstruction, tag de release) tant que vous ne les reprenez pas : le guide de surcharge donne le contrat à respecter et un exemple.
+
+## Sur GitHub
+
+Un workflow réutilisable ne se surcharge pas job par job, contrairement à GitLab : le job `domestik` de votre fichier appelle le workflow du catalogue, et vous ne pouvez changer que ses entrées `stack` et `prod_approval`.
+
+Ce que vous pouvez faire :
+
+- ajouter vos propres jobs à côté du job `domestik`, dans le même fichier. Le check requis reste `domestik / status` ; un job à vous ne bloque le merge que si vous ajoutez son nom aux checks requis de la branche ;
+- remplacer le job `domestik` par vos propres jobs, qui appellent les actions du catalogue (`domestik-io/domestik-ci/actions/<composant>@v1`), par exemple `actions/test` avec son entrée `script`. Gardez un job nommé de façon à conserver le check `domestik / status`.
+
+Aucun de ces cas n'est joué par les tests e2e : ils vérifient seulement que le workflow généré est en place et que le check `domestik / status` est vert sur un push dans `develop`.
+Chaque page de composant de la [référence](reference/index.mdx) donne un exemple d'appel de l'action.
+
+## Pour aller plus loin
+
+- Guide de surcharge du catalogue : [guide-surcharge](reference/guide-surcharge.mdx).
+- Référence des flows et des composants : [index de la référence](reference/index.mdx), [flow-gitflow](reference/flow-gitflow.mdx), [flow-simple](reference/flow-simple.mdx).
+- Les deux flows : [Gitflow](gitflow.mdx), [Simple](simple.mdx).
+- Vue d'ensemble de la CI : [Comprendre sa CI](index.mdx).
+- Erreurs fréquentes : [Pièges courants](troubleshooting.mdx), dont les [variables `BP_*` et le `Procfile`](troubleshooting.mdx#buildpacks--la-détection-ou-le-démarrage-échoue).
