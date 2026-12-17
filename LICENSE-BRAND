@@ -6,7 +6,5 @@ The Domestik name, logo, monogram and wordmark are trademarks of their owner
 No license is granted to use, modify or redistribute them, except to refer to
 Domestik and in Domestik's own products.
 
-Fonts bundled in @domestik-io/assets are licensed under the SIL Open Font
-License 1.1. See the license file shipped next to each font.
-
-The code in this repository is licensed under Apache-2.0. See LICENSE.
+The documentation content of this repository is licensed under CC BY 4.0 (see
+LICENSE). That license does not cover the Domestik brand described above.
