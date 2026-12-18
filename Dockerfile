@@ -3,8 +3,9 @@ FROM node:26.15.1-bookworm-slim@sha256:f0998f07e1c8e9b5a537a36d4ca451c4a39671676
 ARG TARGETARCH
 ARG LYCHEE_VERSION=0.24.2
 # SHA-256 des archives de la release lychee-v0.24.2 (digests publiés par GitHub).
-ARG LYCHEE_SHA256_AMD64=1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a
-ARG LYCHEE_SHA256_ARM64=91a7bd65685da41b90ccb9bc867a3d649a7818042dae04ff405e55a25bddee4c
+# Binaires musl, statiques : les binaires gnu exigent glibc 2.39, et bookworm fournit la 2.36.
+ARG LYCHEE_SHA256_AMD64=73657a111819a30c47c08352896796f23d64e4eb2b3ed39b6d32149241566fc5
+ARG LYCHEE_SHA256_ARM64=5d0b0e3aeab240f41920c633a6eaf97599be6eedda034b36e858ede7dba5e535
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 ca-certificates git perl curl make \
@@ -16,7 +17,7 @@ RUN set -eu; \
       arm64) arch=aarch64; sum="$LYCHEE_SHA256_ARM64" ;; \
       *) echo "architecture non prise en charge : $TARGETARCH" >&2; exit 1 ;; \
     esac; \
-    file="lychee-${arch}-unknown-linux-gnu.tar.gz"; \
+    file="lychee-${arch}-unknown-linux-musl.tar.gz"; \
     curl -fsSL -o "/tmp/$file" "https://github.com/lycheeverse/lychee/releases/download/lychee-v${LYCHEE_VERSION}/$file"; \
     echo "$sum  /tmp/$file" | sha256sum -c -; \
     mkdir /tmp/lychee; tar -xzf "/tmp/$file" -C /tmp/lychee; \
