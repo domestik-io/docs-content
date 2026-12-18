@@ -1,0 +1,32 @@
+export const ciMenu = {
+  label: 'CI',
+  slug: 'ci',
+  items: [
+    { label: 'Comprendre sa CI', slug: 'index' },
+    { label: 'Flow Gitflow', slug: 'gitflow' },
+    { label: 'Flow Simple', slug: 'simple' },
+    { label: 'Surcharger un composant ou une entrée', slug: 'surcharger' },
+    { label: 'Mise en place manuelle (GitLab non géré)', slug: 'generic' },
+    { label: 'Pièges courants', slug: 'troubleshooting' },
+    {
+      label: 'Référence',
+      slug: 'reference',
+      items: [
+        { label: 'Présentation', slug: 'index' },
+        { label: 'flow-gitflow', slug: 'flow-gitflow' },
+        { label: 'flow-simple', slug: 'flow-simple' },
+        { label: 'branch-rules', slug: 'branch-rules' },
+        { label: 'lint', slug: 'lint' },
+        { label: 'test', slug: 'test' },
+        { label: 'build', slug: 'build' },
+        { label: 'push', slug: 'push' },
+        { label: 'scan', slug: 'scan' },
+        { label: 'promote', slug: 'promote' },
+        { label: 'deploy', slug: 'deploy' },
+        { label: 'changelog', slug: 'changelog' },
+        { label: 'release-tag', slug: 'release-tag' },
+        { label: 'Guide de surcharge', slug: 'guide-surcharge' },
+      ],
+    },
+  ],
+}

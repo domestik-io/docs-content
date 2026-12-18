@@ -1,0 +1,7 @@
+services:
+  tools:
+    build: .
+    user: node
+    working_dir: /work
+    volumes:
+      - .:/work

@@ -1,0 +1,20 @@
+{
+  // Règles par défaut de markdownlint, sauf ajustements ci-dessous.
+  "config": {
+    "default": true,
+    // MD013 (longueur de ligne) : documentation en prose française, une phrase par ligne.
+    "MD013": false,
+    // MD060 (style des colonnes de tableau) : désactivée, les tableaux gardent la forme courante de GFM.
+    "MD060": false,
+    // MD024 : deux titres identiques sont permis sous des parents différents (Cause / Solution par symptôme).
+    "MD024": { "siblings_only": true },
+    // MD033 : la seule balise permise est l'appel de macro, vérifié par tools/check-macros.py.
+    "MD033": { "allowed_elements": ["Macro"] }
+  },
+  "globs": ["**/*.md", "**/*.mdx"],
+  "ignores": [
+    "node_modules/**",
+    // Copie générée par la synchronisation de la référence CI : non retouchée.
+    "fr/ci/reference/**"
+  ]
+}

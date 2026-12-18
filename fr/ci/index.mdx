@@ -1,0 +1,226 @@
+---
+title: "Comprendre sa CI"
+description: "Ce que Domestik met en place pour construire et déployer votre application, ce qui reste à votre charge, et comment choisir votre flow."
+tags: ci gitflow simple gitlab github
+dates:
+  posted: 2026-12-16
+  validation: 2026-12-16
+---
+
+Quand vous créez un projet, Domestik prépare tout ce qu'il faut pour que chaque modification de votre code soit testée, construite en image, puis déployée.
+Cette page présente le parcours complet, ce que Domestik gère, ce qui vous appartient, et comment choisir votre flow et votre forge.
+
+## Du push au déploiement
+
+```mermaid
+flowchart LR
+  P["Push ou merge<br/>dans votre dépôt"] --> C["Pipeline du catalogue<br/>(lint, test, build, scan)"]
+  C --> H["Image dans Harbor<br/>(registre du projet)"]
+  H --> I["Commit de envs/ENV/image.yaml<br/>dans le dépôt de configuration"]
+  I --> A["ArgoCD déploie<br/>l'environnement"]
+```
+
+1. Vous poussez ou mergez dans votre dépôt.
+2. Le pipeline du catalogue Domestik (`domestik-ci`) teste le code et construit l'image.
+3. L'image est publiée dans Harbor, le registre du projet.
+4. La CI committe l'image à déployer dans `envs/<env>/image.yaml`, dans le dépôt de configuration du projet.
+5. ArgoCD lit ce dépôt et met à jour l'environnement.
+
+Le dépôt de configuration contient un dossier par environnement : `envs/dev`, `envs/staging` et `envs/prod`.
+Chacun porte trois fichiers : `values.domestik.yaml` (géré par Domestik), `image.yaml` (mis à jour par la CI) et `values.override.yaml` (le vôtre : Domestik ne le réécrit jamais).
+
+Les environnements correspondent aux branches du flow :
+
+```mermaid
+flowchart LR
+  F["Branche de travail"] -->|"MR"| D["dev"]
+  D -->|"release candidate"| S["staging<br/>(Gitflow seulement)"]
+  S -->|"même image, promue"| X["production"]
+```
+
+- `dev` reçoit chaque merge sur la branche d'intégration.
+- `staging` reçoit les candidats de release (flow Gitflow). Le flow Simple n'a pas de staging.
+- `production` reçoit la version promue, sans reconstruction : c'est l'image déjà validée qui est déployée.
+
+## Ce que Domestik gère
+
+Domestik met en place, vérifie à chaque passe de son opérateur et corrige si besoin :
+
+| Élément | Ce que Domestik fait |
+|---|---|
+| Catalogue de composants | Le fichier CI inclut le catalogue `domestik-ci`, épinglé sur la version majeure `v1`. |
+| Fichier CI initial | Il est écrit une seule fois dans votre dépôt (voir [Surcharger un composant ou une entrée](surcharger.mdx)). |
+| Protections de branches et de tags | `main` et `develop` (Gitflow) : merge par MR ou PR. Sur GitHub, le check `domestik / status` est requis ; sur GitLab, le pipeline doit réussir pour merger. Les tags de version `v*` sont protégés : sur GitLab, leur création est réservée aux Maintainers ; sur GitHub, un ruleset interdit de les supprimer ou de les déplacer quand l'offre le permet (voir [Modes dégradés](#modes-dégradés)). Voir [Branches protégées](gitflow.mdx#branches-protégées-et-jeton-de-release). |
+| Variables CI | Voir la table ci-dessous. |
+| Jeton de release | Sur GitLab, Domestik crée un project access token (`DOMESTIK_RELEASE_TOKEN`), le renouvelle (durée de 90 jours) et le range dans un Secret. Sur GitHub, il n'y en a pas. |
+| Retour de `main` vers `develop` | Gitflow : Domestik ouvre la MR de retour après une release ou un hotfix. |
+| Validation de la prod | Réglage `spec.ci.prodApproval` du projet (entrée `prod_approval` du fichier CI), voir [Mise en production](gitflow.mdx#mise-en-production). |
+| Registre Harbor | Les tags de version (`x.y.z`, `x.y.z-rc.n`) sont immuables : ils ne peuvent ni être supprimés ni être déplacés. |
+| Déploiement | Domestik crée les environnements et l'application ArgoCD, qui lit le dépôt de configuration. |
+
+Variables CI posées par Domestik sur votre dépôt (GitLab : variables CI/CD ; GitHub : Actions secrets et variables) :
+
+| Variable | Contenu | Masquée |
+|---|---|---|
+| `DOMESTIK_REGISTRY` | Adresse du registre | non |
+| `DOMESTIK_IMAGE` | Dépôt de l'image du projet | non |
+| `DOMESTIK_REGISTRY_USER` | Robot de publication | oui |
+| `DOMESTIK_REGISTRY_PASSWORD` | Mot de passe de ce robot | oui |
+| `DOMESTIK_CONFIG_REPO` | URL du dépôt de configuration | non |
+| `DOMESTIK_CONFIG_USER` | Identifiant du jeton de déploiement du dépôt de configuration | non, mais protégée sur GitLab |
+| `DOMESTIK_CONFIG_TOKEN` | Jeton de déploiement du dépôt de configuration | oui, et protégée sur GitLab |
+| `DOMESTIK_RELEASE_TOKEN` | Jeton de release (GitLab seulement) | oui, et protégée |
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-1: creating a Project sets up the repository, the CI file, the protections and the secrets » (domestik-operator test/e2e/ci_gitflow_test.go) ; lot ci-github, spec « 7.13-1: a Project on the GitHub repository sets up the workflow, the rules and the Actions data » (ci_github_test.go)*/}
+
+> **Note** Sur GitHub, les variables masquées deviennent des Actions secrets, les autres des Actions variables. La notion de variable « protégée » n'existe pas sur GitHub.
+
+Sur GitLab, une variable protégée n'est donnée qu'aux pipelines des branches protégées : `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` et `DOMESTIK_RELEASE_TOKEN` ne sont donc pas disponibles sur une branche de travail ni dans le pipeline d'une MR.
+Sur GitLab comme sur GitHub, les jobs `lint` et `test` ne reçoivent aucun identifiant Domestik : ils tournent sans les identifiants du registre, sans ceux du dépôt de configuration, sans le jeton de release, y compris pendant l'installation des dépendances de votre projet.
+Votre code de test, et celui des dépendances qu'il installe, ne peut donc pas les lire.
+Sur GitLab, ce qui reste exposé aux pipelines de MR, ce sont les identifiants du registre (`DOMESTIK_REGISTRY_USER` et `DOMESTIK_REGISTRY_PASSWORD`), dont les jobs `push` et `build` ont besoin pour publier l'image temporaire de la MR.
+Sur GitHub, la limite est plus large : avec `secrets: inherit`, une PR issue d'une branche du dépôt qui modifie `.github/workflows/domestik.yml` peut lire `DOMESTIK_CONFIG_TOKEN`. C'est une limite connue, suivie en DOM-73 : relisez avec attention les PR qui touchent ce fichier.
+
+## Ce qui vous appartient
+
+- Le fichier CI : Domestik l'écrit une fois, puis il est à vous. Il ne le réécrit jamais ; ses évolutions vous sont proposées dans une MR (branche `domestik/ci-flow`).
+- Votre code, vos `Dockerfile` et `Procfile`.
+- Les jobs que vous ajoutez ou que vous surchargez (voir [Surcharger](surcharger.mdx)).
+- Le fichier `values.override.yaml` de chaque environnement dans le dépôt de configuration.
+
+## Choisir son flow
+
+| | [Gitflow](gitflow.mdx) | [Simple](simple.mdx) |
+|---|---|---|
+| Branches longues | `main` et `develop` | `main` |
+| Environnements | `dev`, `staging`, `production` | `dev`, `production` |
+| Version | Nom de la branche `release/x.y.z` | Calculée à partir des commits (Conventional Commits) |
+| Mise en production | Merge de `release/x.y.z` ou `hotfix/x.y.z` dans `main` | Merge de la MR `domestik/release` |
+| Joué de bout en bout | GitLab, GitHub, GitLab chez un client | GitLab de Domestik |
+
+Gitflow est le flow par défaut.
+Le flow Simple convient à une équipe qui veut livrer vite, sans branche de release.
+
+{/*e2e : lot ci-fast, spec « 7.13-6: spec.ci.flow can only be changed by the platform » (domestik-operator test/e2e/ci_test.go)*/}
+
+Le flow (`spec.ci.flow`) ne se change pas de votre côté : seul Domestik le modifie.
+Pour changer de flow, demandez-le à Domestik.
+Domestik vous propose alors le nouveau fichier CI dans une MR, que vous mergez si vous l'adoptez.
+
+- De Gitflow vers Simple : les protections de `develop`, `release/*` et `hotfix/*` restent en place. Elles sont sans effet en Simple ; supprimez-les à la main (et la branche `develop` si vous n'en avez plus l'usage) si vous ne les utilisez plus.
+- De Simple vers Gitflow : Domestik crée tout de suite la branche `develop` à partir de `main` et la protège, puis propose le fichier Gitflow dans une MR `domestik/ci-flow`. Il ne réécrit rien lui-même. Tant que cette MR n'est pas mergée sur `main`, et le retour de `main` vers `develop` mergé aussi, `develop` exécute encore le fichier Simple : mergez d'abord `domestik/ci-flow`, puis ramenez `main` sur `develop` par une MR de retour, avant d'y ouvrir des MR de travail.
+
+## Selon votre forge
+
+Quelle que soit la forge, la branche par défaut de votre dépôt doit s'appeler `main`.
+Un dépôt importé dont la branche par défaut est `master` (ou autre chose) est refusé : le projet porte la raison `InvalidSpec` (sur la condition `CIConfigured`, `Ready` ou `AppRepoReady`), avec un message qui indique que la branche par défaut doit être `main`.
+Renommez la branche dans votre forge, puis changez la branche par défaut du dépôt.
+
+### GitLab de Domestik
+
+C'est le cas par défaut : Domestik crée le dépôt, le fichier CI, les variables et les protections.
+Le fichier inclut les composants du catalogue directement depuis le GitLab de Domestik.
+
+### GitHub
+
+{/*e2e : lot ci-github, spec « 7.13-1: a Project on the GitHub repository sets up the workflow, the rules and the Actions data » (domestik-operator test/e2e/ci_github_test.go) : l'installation de la GitHub App par le client n'est pas jouée, seule l'est la mise en place du workflow, des rulesets et des données Actions*/}
+
+Domestik agit sur votre dépôt à travers sa GitHub App.
+Vous devez l'installer sur votre compte ou votre organisation :
+
+1. Ouvrez la page publique de la GitHub App de Domestik, puis choisissez *Install*.
+2. Choisissez *Only select repositories* et sélectionnez le ou les dépôts que vous confiez à Domestik.
+3. Une fois l'installation faite, relevez son identifiant : c'est le nombre à la fin de l'adresse de la page de l'installation (`https://github.com/settings/installations/<identifiant>`, ou `https://github.com/organizations/<organisation>/settings/installations/<identifiant>`).
+4. Communiquez cet identifiant à Domestik, qui le range dans le Secret référencé par `spec.source.credentialsRef` de votre projet.
+
+Le dépôt doit exister : Domestik ne crée jamais de dépôt dans votre compte.
+Il peut être vide ou déjà rempli. S'il est déjà rempli, Domestik ne réécrit pas votre branche `main` : il propose le workflow dans une PR `domestik/ci-setup` (voir [Gitflow](gitflow.mdx#sur-github)).
+
+> **Note** Ces étapes d'installation ne sont pas jouées par les tests e2e de Domestik : ils installent l'App sur un dépôt de test de Domestik. Elles suivent la procédure d'installation documentée par l'équipe Domestik.
+
+Deux réglages de votre côté peuvent bloquer Domestik :
+
+- Si la politique de votre organisation interdit « Allow GitHub Actions to create and approve pull requests », GitHub refuse le réglage que Domestik veut poser. Autorisez-le dans les réglages de l'organisation (*Settings*, *Actions*, *General*, *Workflow permissions*) ; Domestik le reprend à sa passe suivante.
+- Quand l'App reçoit de nouvelles permissions, chaque installation doit les accepter (*Settings*, *Installed GitHub Apps*, *Review request*). Tant que ce n'est pas fait, l'installation garde ses anciennes permissions.
+
+### GitLab hébergé chez vous
+
+{/*e2e : lot ci-client-sim, spec « 7.13-1: a Project on the repository of the client sets up the CI there » (domestik-operator test/e2e/ci_clientsim_test.go)*/}
+
+Dans le projet, `spec.source.provider` vaut `gitlab` et deux champs désignent votre dépôt :
+
+- `spec.source.url` est l'URL de base de votre instance GitLab, sans chemin, par exemple `https://gitlab.example.com`. Ce n'est pas l'URL du dépôt ni son adresse de clone (`.git`) : Domestik s'en sert pour joindre l'API de votre GitLab ;
+- `spec.source.repo` est le chemin du dépôt dans l'instance, par exemple `mon-groupe/mon-depot`.
+
+Le dépôt doit exister, et sa branche par défaut doit être `main`.
+
+Vous fournissez à Domestik le jeton d'un utilisateur de votre GitLab, rangé dans un Secret que le projet référence par `spec.source.credentialsRef`, sous la clé `token`.
+
+Ce jeton est un Personal Access Token (PAT) :
+
+- d'un utilisateur, idéalement un compte bot dédié (le jeton ne doit pas dépendre d'une personne qui peut partir) ;
+- Owner ou Maintainer du groupe ;
+- avec les scopes `api` et `write_repository`.
+
+Un group access token ne suffit pas : il ne peut pas créer le jeton de release du projet.
+Si vous en fournissez un, le projet porte une condition en erreur avec la raison `ClientTokenCannotCreateTokens` : remplacez-le par le PAT d'un utilisateur.
+
+Le fichier CI inclut alors le catalogue par son adresse brute, parce que votre GitLab ne peut pas lire les composants du GitLab de Domestik (voir [Gitflow](gitflow.mdx#gitlab-hébergé-chez-vous)).
+
+Exemple de forme du jeton, à ne jamais copier dans un dépôt : `glpat-xxxxxxxxxxxxxxxxxxxx`.
+
+#### Renouveler le PAT avant son expiration
+
+Domestik relit la clé `token` du Secret `credentialsRef` à chaque passe de son opérateur : un nouveau jeton y est pris en compte sans autre action, et le projet est contrôlé toutes les 10 minutes environ.
+Pour renouveler le PAT :
+
+1. Créez le nouveau PAT sur GitLab, avec les mêmes droits et scopes.
+2. Remplacez la valeur de la clé `token` du Secret par le nouveau jeton.
+3. Révoquez l'ancien PAT sur GitLab après la passe suivante de l'opérateur (une dizaine de minutes au plus).
+
+Ce renouvellement n'est pas couvert par les tests e2e : ce qui précède est tiré du code de l'opérateur, pas d'une procédure jouée.
+Notez la date d'expiration de votre PAT et renouvelez-le avant.
+Le Secret se trouve dans l'espace de votre projet : si vous n'y avez pas accès, demandez à Domestik de le mettre à jour.
+
+### GitLab que Domestik ne gère pas
+
+Avec `spec.source.provider: generic`, Domestik ne touche pas à votre dépôt et vous donne des instructions : voir [Mise en place manuelle](generic.mdx).
+Ce mode est limité à GitLab CI.
+Gitea et Forgejo ne sont pas pris en charge pour l'instant ; demandez-le à Domestik si vous en avez besoin.
+
+## Modes dégradés
+
+Certaines protections dépendent du plan de votre forge. Quand elles ne sont pas disponibles, Domestik le signale sans s'arrêter.
+
+| Cas | Ce qui manque | Condition du projet | Ce qui protège la prod |
+|---|---|---|---|
+| GitHub Free, dépôt privé | Rulesets (protection de branche et de tags `v*`) et relecteurs obligatoires d'environnement | `BranchRulesApplied=False` (raison `BranchRulesUnavailable`) et, avec `prodApproval: manual` seulement, `ProdApprovalDegraded=True` (raison `EnvironmentReviewersUnavailable`) | Les branches et les tags `v*` ne sont pas protégés par Domestik : ne supprimez ni ne déplacez un tag de version. Aucun relecteur n'est posé sur l'environnement `production`, mais avec `prodApproval: manual` la prod ne part jamais seule : elle attend que quelqu'un lance le workflow `domestik` à la main (si vous étiez déjà en `manual`, après le merge de la PR `domestik/ci-flow` proposée par Domestik) (voir [Mise en production](gitflow.mdx#mise-en-production)). |
+| GitLab CE ou Free | Environnements protégés | Avec `prodApproval: manual` seulement, `ProdApprovalDegraded=True` (raison `ProtectedEnvironmentsUnavailable`) | Avec `prod_approval: manual`, le job manuel du flow. |
+
+{/*e2e : lot ci-fast, spec « 7.4: a manual prod approval degrades where GitLab has no protected environments » (domestik-operator test/e2e/ci_test.go) : seul le cas GitLab sans environnements protégés est joué ; le cas GitHub Free est décrit d'après le code de l'opérateur*/}
+
+Pour lever ces limites sur GitHub : rendez le dépôt public ou passez à un plan payant.
+À la passe suivante, `BranchRulesApplied` repasse à `True` et `ProdApprovalDegraded` à `False`, et les protections sont posées.
+Le détail est dans [Mise en production](gitflow.mdx#mise-en-production) et [Branches protégées](gitflow.mdx#branches-protégées-et-jeton-de-release).
+
+## Lire les conditions du projet
+
+Domestik résume l'état de la CI dans les conditions du projet (`status.conditions`).
+
+| Condition | Signification | Que faire |
+|---|---|---|
+| `CIConfigured` | `True` : le fichier CI est sur `main`. `False` avec la raison `AwaitingMerge` : Domestik attend le merge de la MR `domestik/ci-setup`. Absente sur une source `generic`. | Mergez la MR proposée. |
+| `BranchRulesApplied` | `True` : les protections de branches sont posées. `False` avec la raison `BranchRulesUnavailable` : la forge les refuse (plan GitHub Free sur dépôt privé). `False` avec la raison `AwaitingFirstPipeline` : `main` et `develop` sont créées sous une protection d'amorçage (push réservé aux Maintainers, pas de MR) et ne sont resserrées qu'une fois que la forge a créé le pipeline de leur premier commit. | Pour `BranchRulesUnavailable`, voir [Modes dégradés](#modes-dégradés). Pour `AwaitingFirstPipeline`, voir [Pièges courants](troubleshooting.mdx#branchrulesapplied-reste-à-false-awaitingfirstpipeline). |
+| `CISecretsReady` | `True` : les variables CI sont posées sur le dépôt. `False` avec la raison `ClientTokenCannotCreateTokens` (GitLab) : le jeton de `spec.source.credentialsRef` ne peut pas créer le jeton de release du projet (jeton de groupe, ou jeton d'utilisateur sans le rôle ni les scopes). | Rien à faire si elle est à `True`. Pour `ClientTokenCannotCreateTokens`, fournissez le PAT d'un utilisateur Owner ou Maintainer du dépôt, avec les scopes `api` et `write_repository`. Si elle manque, le projet n'a pas encore terminé sa mise en place : patientez quelques minutes avant de contacter Domestik. |
+| `InvalidSpec` (raison, pas condition) | Raison portée par la condition `CIConfigured`, `Ready` ou `AppRepoReady` quand la configuration du projet est refusée, par exemple parce que la branche par défaut du dépôt n'est pas `main`. Le message dit quoi corriger. | Corrigez ce que dit le message, côté dépôt ou côté projet. |
+| `ManualSetupRequired` | Source `generic` : le message contient les variables à créer (dont `DOMESTIK_REGISTRY`, `DOMESTIK_IMAGE` et `DOMESTIK_CONFIG_REPO` en clair) et le fichier CI à ajouter. | Voir [Mise en place manuelle](generic.mdx). |
+| `ProdApprovalDegraded` | `True` : `prodApproval` vaut `manual` et la forge ne permet pas de protéger la production par une validation d'environnement. `True` avec la raison `ManualProdNotDispatchable` (GitHub, toute offre) : le Project est en `manual` mais le fichier `.github/workflows/domestik.yml` sur `main` n'a pas de déclencheur `workflow_dispatch`, donc la prod ne peut pas être lancée à la main. `False` : état sain. | Voir [Modes dégradés](#modes-dégradés). Pour `ManualProdNotDispatchable`, mergez la PR `domestik/ci-flow` proposée par Domestik. |
+
+## Sommaire du guide
+
+- [Flow Gitflow](gitflow.mdx) : de la branche au déploiement, avec `develop`, les branches de release et les hotfix.
+- [Flow Simple](simple.mdx) : une seule branche longue et une MR de release tenue à jour par Domestik.
+- [Surcharger un composant ou une entrée](surcharger.mdx) : changer une entrée, remplacer un job, en ajouter.
+- [Mise en place manuelle d'un GitLab que Domestik ne gère pas](generic.mdx) : la source `generic`.
+- [Pièges courants](troubleshooting.mdx) : système de fichiers en lecture seule, buildpacks, jeton de release, `APP_KEY` de Laravel, squash merge.
+- [Référence des composants et des flows](reference/index.mdx).

@@ -1,0 +1,148 @@
+---
+title: "Mise en place manuelle d'un GitLab que Domestik ne gère pas"
+description: "Avec spec.source.provider generic, pour un GitLab que Domestik ne gère pas, Domestik ne touche pas à votre dépôt : il vous donne les variables à créer et le fichier CI à ajouter, le reste vous revient."
+tags: ci generic gitlab
+dates:
+  posted: 2026-12-16
+  validation: 2026-12-16
+---
+
+Quand le dépôt de votre projet est sur un GitLab que Domestik ne gère pas, vous déclarez `spec.source.provider: generic`.
+Ce mode ne fonctionne qu'avec GitLab CI : le fichier CI et les composants du catalogue sont ceux de GitLab.
+Gitea et Forgejo ne sont pas pris en charge pour l'instant ; si vous en avez besoin, demandez-le à Domestik.
+
+Si Domestik peut se connecter à votre GitLab (le vôtre, hébergé chez vous), utilisez plutôt le provider `gitlab` : Domestik fait alors tout ce qui suit à votre place (voir [Comprendre sa CI](index.mdx#gitlab-hébergé-chez-vous)).
+Avec `generic`, Domestik ne se connecte pas à votre GitLab.
+Il n'écrit rien dans le dépôt, ne crée aucune variable, ne pose aucune protection de branche.
+Il prépare le registre d'images et le dépôt de configuration, puis vous donne les instructions pour brancher la CI vous-même.
+
+> **Attention** Cette page décrit ce que Domestik fournit. Les tests de bout en bout (e2e) vérifient que les instructions sont complètes, pas qu'une CI tourne jusqu'au déploiement sur ce mode. Voir [Ce qui est testé](#ce-qui-est-testé).
+
+## Ce que Domestik fait et ne fait pas
+
+| Domestik | Vous |
+|---|---|
+| Crée le registre d'images et le dépôt de configuration du projet | Créez les variables CI sur votre GitLab |
+| Pose la condition `ManualSetupRequired` avec les instructions | Ajoutez le fichier CI au dépôt |
+| Ne pose pas la condition `CIConfigured` | Posez vous-même les protections de branches et de tags |
+| Ne crée pas de jeton de release | Créez votre jeton de release et renouvelez vos secrets |
+| N'ouvre aucune MR | Faites vous-même le retour de `main` vers `develop` (Gitflow) |
+
+## Lire les instructions
+
+{/*e2e : lot ci-fast, spec « 7.13-7: a generic Project gets complete manual setup instructions » (domestik-operator test/e2e/ci_test.go : le message de ManualSetupRequired nomme chaque variable, le fichier .gitlab-ci.yml et le contenu de flow-gitflow.yml ; CIConfigured est absente)*/}
+
+Les instructions sont le message de la condition `ManualSetupRequired` du projet, dans son statut.
+Le message est en anglais.
+Il contient trois choses :
+
+1. la liste des variables CI à créer, avec les valeurs qui ne sont pas des secrets : `DOMESTIK_REGISTRY` (adresse du registre), `DOMESTIK_IMAGE` (dépôt de l'image du projet) et `DOMESTIK_CONFIG_REPO` (URL du dépôt de configuration), écrites en clair ;
+2. le nom des deux Secrets de votre espace où se trouvent les identifiants (celui du registre et celui du dépôt de configuration) ;
+3. le nom du fichier CI à ajouter à la racine du dépôt, suivi de son contenu.
+
+## Créer les variables CI
+
+Créez ces huit variables dans les réglages CI/CD de votre dépôt.
+Masquez celles qui portent un secret.
+Protégez en plus les trois qui donnent accès au dépôt de configuration et au dépôt de code : elles ne seront alors données qu'aux pipelines des branches protégées (voir plus bas).
+
+| Variable | Contenu | Secret | Protégée |
+|---|---|---|---|
+| `DOMESTIK_REGISTRY` | Adresse du registre d'images | non | non |
+| `DOMESTIK_IMAGE` | Dépôt de l'image du projet dans le registre | non | non |
+| `DOMESTIK_REGISTRY_USER` | Identifiant du robot de publication | oui | non |
+| `DOMESTIK_REGISTRY_PASSWORD` | Mot de passe de ce robot | oui | non |
+| `DOMESTIK_CONFIG_REPO` | URL du dépôt de configuration | non | non |
+| `DOMESTIK_CONFIG_USER` | Identifiant du jeton de déploiement du dépôt de configuration | non (vous pouvez la masquer) | oui |
+| `DOMESTIK_CONFIG_TOKEN` | Jeton de déploiement du dépôt de configuration | oui | oui |
+| `DOMESTIK_RELEASE_TOKEN` | Jeton de release (voir plus bas) | oui | oui |
+
+Les identifiants du registre et du dépôt de configuration sont dans les deux Secrets que nomme le message.
+Le message donne en clair les valeurs qui ne sont pas des secrets : `DOMESTIK_REGISTRY`, `DOMESTIK_IMAGE` et `DOMESTIK_CONFIG_REPO`.
+Vous n'avez rien d'autre à demander à Domestik.
+Les identifiants du registre restent exposés aux pipelines de MR (ils servent à publier l'image temporaire d'une MR) : ne les protégez pas, au risque de casser ces pipelines.
+
+> **Attention** Utilisez des valeurs réelles uniquement dans les réglages de votre forge. Ne copiez jamais ces valeurs dans un fichier du dépôt.
+
+`DOMESTIK_RELEASE_TOKEN` est le seul qu'aucun Secret de Domestik ne contient.
+Avec le provider `gitlab`, Domestik crée ce jeton et le renouvelle.
+Sur une source `generic`, il ne le crée pas : vous créez vous-même un jeton et vous le donnez à cette variable.
+Les composants du catalogue qui s'en servent sont `changelog` et `release-tag`.
+
+Créez un project access token de votre projet GitLab, avec :
+
+- le rôle Maintainer ;
+- les scopes `api` et `write_repository` (il pousse la branche, ouvre la MR et crée le tag) ;
+- une date d'expiration que vous notez pour le renouveler.
+
+Rangez-le dans une variable masquée **et** protégée.
+Sans la protection, n'importe quel pipeline de branche, y compris celui d'un Developer, pourrait lire un jeton qui écrit dans votre dépôt.
+
+## Ajouter le fichier CI
+
+Le message donne un fichier `.gitlab-ci.yml` à placer à la racine du dépôt.
+C'est le fichier que Domestik écrirait pour un GitLab hébergé chez vous : il inclut le flow du catalogue par URL.
+Pour le flow Gitflow, avec les valeurs par défaut, il ressemble à ceci :
+
+```yaml
+# Ce fichier vous appartient : Domestik ne le réécrit jamais.
+# Il inclut les composants du catalogue Domestik v1.
+# Documentation et surcharges : https://docs.domestik.fr/ci
+
+include:
+  - remote: https://raw.githubusercontent.com/domestik-io/domestik-ci/v1/templates/flow-gitflow.yml
+    inputs:
+      stack: auto
+      prod_approval: auto
+```
+
+Copiez le fichier tel que le message le donne : il porte le flow, la stack et l'approbation de production de votre projet.
+
+## Ce que vous faites vous-même
+
+### Protéger les branches et les tags
+
+Domestik ne pose aucune protection sur une source `generic`.
+Avec le provider `gitlab`, Domestik protège `main` (et `develop` en Gitflow) : MR obligatoire, pipeline vert pour merger ; en Gitflow, `release/*` et `hotfix/*` sont réservées aux Maintainers ; les tags `v*` sont protégés (création réservée aux Maintainers).
+Faites la même chose dans votre GitLab.
+Protégez au minimum `main`, `develop`, `release/*` et `hotfix/*` (en Simple, `main` suffit) : les variables protégées (`DOMESTIK_RELEASE_TOKEN`, `DOMESTIK_CONFIG_TOKEN`, `DOMESTIK_CONFIG_USER`) ne sont données qu'aux pipelines de branches protégées.
+Une branche non protégée n'a pas de jeton protégé, donc pas de changelog ni de déploiement.
+Réservez la création de `release/*` et `hotfix/*` aux Maintainers, comme Domestik le fait : sinon un Developer pourrait lire les jetons depuis une branche à lui.
+Protégez aussi les tags `v*`.
+Les règles à reproduire sont dans [Gitflow](gitflow.mdx#branches-protégées-et-jeton-de-release) et dans [Simple](simple.mdx#branches-protégées-et-jeton-de-release).
+
+### Faire le retour de main vers develop
+
+Avec le flow Gitflow, après une release ou un hotfix, `main` a des commits que `develop` n'a pas.
+Avec le provider `gitlab`, Domestik ouvre la MR `chore: back-merge main into develop`.
+Sur une source `generic`, il ne l'ouvre pas : faites ce merge vous-même, avec un merge commit.
+
+### Renouveler les secrets
+
+Domestik ne renouvelle rien sur votre forge : il ne la contacte jamais.
+Quand un identifiant du registre ou du dépôt de configuration change côté Domestik, recopiez la nouvelle valeur dans votre variable.
+Votre jeton de release est le vôtre : suivez sa date d'expiration et renouvelez-le avant.
+
+### Méthode de merge
+
+Utilisez un merge commit, comme avec les autres sources : un squash qui change le code fait échouer `promote`.
+Voir [Gitflow](gitflow.mdx#méthode-de-merge).
+
+## Ce qui est testé
+
+Une seule spec e2e concerne ce cas : « 7.13-7 » du lot `ci-fast`.
+Elle vérifie qu'un projet `generic` reçoit la condition `ManualSetupRequired`, que le message nomme les variables et le fichier `.gitlab-ci.yml`, qu'il contient le fichier CI, et que `CIConfigured` n'est pas posée.
+
+Les tests ne couvrent pas :
+
+- une CI qui tourne de bout en bout sur une source `generic`, ni la création des variables sur votre GitLab ;
+- le déploiement d'une application dont le dépôt est sur une source `generic` ;
+- le renouvellement des secrets, les protections de branches et le retour de `main` vers `develop`, qui sont à votre charge.
+
+## Pour aller plus loin
+
+- Les flows : [Gitflow](gitflow.mdx), [Simple](simple.mdx).
+- Surcharger le fichier CI : [Surcharger un composant ou une entrée](surcharger.mdx).
+- Référence des composants : [index de la référence](reference/index.mdx).
+- Vue d'ensemble de la CI et des forges prises en charge : [Comprendre sa CI](index.mdx).
+- Erreurs fréquentes : [Pièges courants](troubleshooting.mdx).

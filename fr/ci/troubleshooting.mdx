@@ -1,0 +1,201 @@
+---
+title: "Pièges courants"
+description: "Les erreurs les plus fréquentes avec la CI et le déploiement Domestik : symptôme, cause, solution."
+tags: ci depannage buildpacks laravel gitlab
+dates:
+  posted: 2026-12-16
+  validation: 2026-12-16
+---
+
+Chaque section suit le même plan : le symptôme, la cause, la solution, un exemple minimal.
+Les sections qui décrivent un comportement non couvert par les tests de bout en bout (e2e) de Domestik le disent.
+Retour à [Comprendre sa CI](index.mdx).
+
+## Le système de fichiers est en lecture seule
+
+**Symptôme.** L'application démarre en local mais plante sur la plateforme dès qu'elle écrit un fichier. Le message dépend de l'application, par exemple `Read-only file system`.
+
+**Cause.** Sur la plateforme, le conteneur tourne avec `readOnlyRootFilesystem: true`, sans privilèges et sous un utilisateur non root. Le seul endroit où il peut écrire est un volume `emptyDir` monté sur `/tmp`.
+
+{/*e2e : lot ci-builds, specs « 7.13-2: laravel built with buildpacks (PHP) » et « 7.13-2: laravel built with its Dockerfile honours .dockerignore » (domestik-operator test/e2e/ci_builds_test.go) : la spec Dockerfile déploie l'image du gabarit avec ses variables XDG, la spec buildpacks déploie une image buildpacks ; les deux tournent en dev sur la plateforme, racine en lecture seule et volume sur /tmp*/}
+
+**Solution.** Faites écrire votre application sous `/tmp` : fichiers temporaires, caches, uploads transitoires.
+Ce qui doit survivre à un redémarrage ne va pas dans `/tmp` : le volume est vidé à chaque nouveau pod.
+
+**Exemple : Caddy et FrankenPHP (gabarit Laravel).** Caddy garde ses données et sa configuration automatique dans `XDG_DATA_HOME` et `XDG_CONFIG_HOME`.
+Par défaut ces dossiers sont dans l'image (`/data` et `/config`), donc en lecture seule à l'exécution.
+Le `Dockerfile` du gabarit `laravel` les place sous `/tmp` :
+
+```dockerfile
+ENV SERVER_NAME=:8080 \
+    XDG_DATA_HOME=/tmp/caddy/data \
+    XDG_CONFIG_HOME=/tmp/caddy/config
+```
+
+Si vous écrivez votre propre `Dockerfile` pour FrankenPHP, reprenez ces deux variables.
+
+## Buildpacks : la détection ou le démarrage échoue
+
+Sans `Dockerfile` à la racine, `domestik:build` construit l'image avec les buildpacks Paketo (voir [build](reference/build.mdx)).
+Le builder utilisé est `jammy-base` par défaut ; `jammy-full`, plus complet, n'est utilisé que quand l'application en a besoin, c'est-à-dire pour PHP.
+
+### Régler la détection avec les variables `BP_*`
+
+**Symptôme.** La construction échoue à l'étape de détection, ou le buildpack choisit une mauvaise version ou un mauvais dossier.
+
+**Cause.** Les buildpacks Paketo se configurent par des variables `BP_*` (par exemple `BP_NODE_VERSION` ou `BP_PHP_WEB_DIR`).
+
+**Solution.** Toutes les variables `BP_*` du job sont transmises aux buildpacks : variables CI/CD du projet, ou clé `variables:` d'un job surchargé.
+Pour PHP, `BP_PHP_WEB_DIR` vaut déjà `public` si votre projet a un `composer.json` et des fichiers PHP dans `public/` (Laravel, Symfony) : le défaut de Paketo, `htdocs`, ferait échouer la détection.
+Vous n'avez rien à régler pour Laravel.
+
+**Exemple.** Fixer la variable à la main en surchargeant le job (GitLab) :
+
+```yaml
+"domestik:build":
+  variables:
+    BP_PHP_WEB_DIR: public
+```
+
+Le comportement par défaut de `public/` est dans le catalogue depuis la v1.1.4 (`scripts/build.sh`) et la construction d'un Laravel par buildpacks est jouée par les tests e2e (lot `ci-builds`).
+Surcharger une variable `BP_*` dans un job n'est pas jouée par les tests. Voir [Surcharger un composant ou une entrée](surcharger.mdx#surcharger-un-job-gitlab).
+
+### Donner la commande de démarrage avec un `Procfile`
+
+**Symptôme.** L'image buildpacks est construite et publiée, mais le conteneur ne répond pas : il n'a pas de processus web à lancer.
+
+**Cause.** Avec un `Dockerfile`, la commande de démarrage est son `CMD`. Avec les buildpacks, elle vient du `Procfile` à la racine du dépôt, ou de ce que le buildpack de votre langage sait détecter. Pour une application Python, rien n'est détecté sans `Procfile`.
+Le gabarit `fastapi` n'a pas de `Procfile` : sa commande est dans son `Dockerfile` (`uvicorn app.main:app --host 0.0.0.0 --port 8080`).
+
+**Solution.** Ajoutez un `Procfile` qui reprend cette commande.
+
+**Exemple.** `Procfile` pour une application FastAPI :
+
+```text
+web: uvicorn app.main:app --host 0.0.0.0 --port 8080
+```
+
+Le port `8080` est celui que la plateforme attend par défaut.
+
+> **Note** Les tests e2e construisent le gabarit `fastapi` avec les buildpacks et vérifient le label de révision de l'image, pas son démarrage. Le `Procfile` ci-dessus est dérivé de la commande du `Dockerfile` du gabarit et n'est pas couvert par un test.
+
+## Un Dockerfile présent impose kaniko
+
+**Symptôme.** Vous attendiez une image construite par les buildpacks, mais `domestik:build` utilise kaniko.
+
+**Cause.** Le choix est automatique : kaniko si un `Dockerfile` existe à la racine, sinon les buildpacks. Le champ `spec.build.strategy` n'est pas utilisé pour l'instant : il n'existe pas aujourd'hui de réglage pour forcer les buildpacks quand un `Dockerfile` est présent.
+
+**Solution.** Pour passer aux buildpacks, supprimez le `Dockerfile` (et le `.dockerignore` s'il ne sert plus) par une MR.
+
+{/*e2e : lot ci-builds, specs « 7.13-2: fastapi built with kaniko, then with buildpacks (Python), the image carries the revision label » et « 7.13-2: laravel built with buildpacks (PHP) » (domestik-operator test/e2e/ci_builds_test.go) : une MR supprime le Dockerfile du gabarit, la construction suivante utilise les buildpacks*/}
+
+**Exemple.**
+
+```bash
+git switch -c chore/sans-dockerfile
+git rm Dockerfile
+git commit -m "chore: build with buildpacks"
+git push -u origin chore/sans-dockerfile
+```
+
+Ouvrez ensuite la MR vers la branche d'intégration de votre flow.
+Pensez à ajouter un `Procfile` si votre langage en a besoin (voir plus haut).
+
+## Pas de changelog ni de release sur une branche non protégée
+
+**Symptôme.** Un job qui utilise le jeton de release (`domestik:changelog`, `domestik:release-version`, `domestik:release-tag`, ou un job à vous qui s'en sert) échoue sur une branche hors des motifs protégés, par exemple avec :
+
+```text
+variable DOMESTIK_RELEASE_TOKEN is unset or empty
+```
+
+**Cause.** Sur GitLab, le jeton de release `DOMESTIK_RELEASE_TOKEN` est une variable protégée : GitLab ne la donne qu'aux pipelines des branches protégées (`main`, `develop`, `release/*`, `hotfix/*`).
+Une branche hors de ces motifs n'a pas de jeton, donc pas de changelog.
+Avec le flow Gitflow, `domestik:branch-rules` refuse déjà un nom de branche hors convention : le cas se rencontre surtout dans un pipeline que vous avez écrit ou surchargé.
+
+**Solution.** Nommez la branche de release `release/x.y.z` (ou `hotfix/x.y.z`) : Domestik protège ces motifs et seuls les Maintainers peuvent les créer.
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-1: creating a Project sets up the repository, the CI file, the protections and the secrets » (domestik-operator test/e2e/ci_gitflow_test.go : branches release et hotfix protégées, variable DOMESTIK_RELEASE_TOKEN) ; le message d'erreur vient du script changelog du catalogue v1.1.4, il n'est pas joué*/}
+
+**Exemple.**
+
+```bash
+git switch develop
+git pull
+git switch -c release/1.4.0   # et non release-1.4.0
+git push -u origin release/1.4.0
+```
+
+Détails : [Branches protégées et jeton de release](gitflow.mdx#branches-protégées-et-jeton-de-release).
+
+## APP_KEY manquante sur Laravel
+
+**Symptôme.** L'application Laravel est déployée, mais la page `/` répond par une erreur 500.
+
+**Cause.** Laravel exige une clé d'application, `APP_KEY`, au démarrage. Le gabarit ne la contient pas : sa documentation précise que `APP_KEY` et tout autre secret doivent être fournis à l'exécution, rien n'étant intégré à l'image. Vous devez donc la fournir, sous forme de variable d'environnement de l'application (voir ci-dessous).
+En revanche, le gabarit ne demande pas de base de données pour les sessions ni pour le cache : il les règle pour qu'elles fonctionnent sur une racine en lecture seule, sans base. Si vous changez ces réglages (pilote de session ou de cache `database`, par exemple), c'est à vous de fournir la base correspondante.
+
+**Aujourd'hui.** Domestik n'a pas encore de mécanisme de secrets applicatifs : les références de Secrets d'un environnement ne sont pas encore rendues dans le déploiement.
+Un mécanisme existe pour des valeurs ordinaires : le chart applicatif lit une liste `env` dans le fichier `envs/<env>/values.override.yaml` du dépôt de configuration, le vôtre.
+
+{/*e2e : aucun lot ne couvre ce mécanisme : le chart domestik-app (domestik-charts) accepte env et ArgoCD lit values.override.yaml, mais aucun test e2e ne fournit APP_KEY à une application*/}
+
+À titre d'information, voici la forme de ce fichier :
+
+```yaml
+env:
+  - name: APP_KEY
+    value: "base64:REMPLACEZ-MOI"
+```
+
+> **Attention** Cette solution n'est pas couverte par les tests e2e, et ce n'est pas une solution durable : une valeur placée dans `values.override.yaml` est en clair dans le dépôt de configuration. Utilisez-la en attendant une gestion de secrets, avec une clé propre à cet environnement, et seulement si votre dépôt de configuration est privé. Une liste `env` placée dans `values.override.yaml` remplace celle que Domestik pose dans `values.domestik.yaml` (Helm ne fusionne pas les listes) : si l'environnement porte déjà des variables, recopiez-les aussi.
+
+Générer une clé : `php artisan key:generate --show`, en local.
+
+## BranchRulesApplied reste à False (AwaitingFirstPipeline)
+
+**Symptôme.** Juste après la création du projet, la condition `BranchRulesApplied` est à `False` avec la raison `AwaitingFirstPipeline`. Le message nomme la branche attendue (`main` ou `develop`) et le commit concerné.
+
+**Cause.** `main` et `develop` sont créées sous une protection d'amorçage : seuls les Maintainers peuvent y pousser, sans MR.
+Domestik ne les resserre (MR obligatoire) qu'une fois que la forge a créé le pipeline de leur premier commit.
+Ce pipeline doit en effet acquérir les variables protégées du dépôt de configuration, et sur GitLab Free, resserrer une branche la déprotège un instant : un pipeline déjà créé garde ses variables, pas un pipeline à venir.
+Tant que ce pipeline n'existe pas, Domestik attend, et il réessaie sans limite de temps.
+
+**Solution.** Patientez : la condition passe à `True` d'elle-même dès que le pipeline est créé. Un pipeline en attente d'un runner compte déjà comme créé.
+Si cela dure, vérifiez que le fichier CI déclenche bien un pipeline sur la branche nommée par le message, et que la CI du projet est activée (réglages du dépôt, CI/CD).
+Voir aussi [Comprendre sa CI](index.mdx#lire-les-conditions-du-projet).
+
+## Un squash merge fait échouer la promotion
+
+**Symptôme.** En Gitflow, le pipeline de `main` échoue dans `domestik:promote` :
+
+```text
+[domestik] error: no 1.4.0-rc.<n> image built from the merged release branch (code of HEAD): build the release branch again
+```
+
+Ou bien le merge ne déclenche aucune release : la CI écrit `no release/x.y.z or hotfix/x.y.z branch merged by commit …: no release in this pipeline`, parce que le lien entre le commit et la branche de release est perdu.
+En Simple, un squash ne fait pas échouer `promote` : il peut publier une image qui ne correspond pas au changelog (voir [Simple, méthode de merge](simple.mdx#méthode-de-merge)).
+
+**Cause.** Domestik ne reconstruit jamais l'image entre la validation et la production : `promote` copie le candidat validé.
+Avec un squash ou un rebase, il n'y a pas de second parent : `promote` ne retient un candidat que si son code est identique à celui de `main`, `CHANGELOG.md` mis à part.
+Si aucun ne l'est, ou si le lien avec la branche de release est perdu, la promotion s'arrête.
+
+**Solution.** Mergez avec un merge commit, la seule méthode jouée par les tests.
+Si le code a changé, construisez un nouveau candidat à partir de ce code, puis mergez de nouveau.
+
+{/*e2e : lot ci-gitlab-gitflow, spec « 7.13-4 ter: a merge into main that changes code since the candidate fails and leaves prod unchanged » (domestik-operator test/e2e/ci_gitflow_test.go) : cette spec joue un merge commit dont le candidat n'a pas été publié (message code differs from the validated image, voir Gitflow) ; le squash lui-même n'est pas joué*/}
+
+**Exemple.** Dans la MR, choisissez « Merge commit » (GitLab : Domestik règle le projet ainsi ; GitHub : « Create a merge commit »).
+
+Détails : [Gitflow, méthode de merge](gitflow.mdx#méthode-de-merge), [Gitflow, quand le code de `main` a changé](gitflow.mdx#quand-le-code-de-main-a-changé-depuis-le-candidat) et [Simple, méthode de merge](simple.mdx#méthode-de-merge).
+
+## En Simple, promote échoue parce que l'image n'est pas celle de dev
+
+**Symptôme.** En Simple, le pipeline de `main` échoue dans `domestik:promote` après le merge de la MR de release, avec un message qui dit que l'image candidate n'est pas celle déployée en `dev` et de relancer après le déploiement en `dev`.
+
+**Cause.** `promote` ne promeut en production que l'image qui tourne en `dev` : il compare l'image candidate à celle de `envs/dev/image.yaml` dans le dépôt de configuration.
+Si la MR de release est mergée avant la fin du déploiement en `dev` du dernier merge de travail, les deux ne sont pas encore les mêmes.
+
+**Solution.** Attendez que `domestik:deploy-dev` ait réussi, puis relancez le job `domestik:promote` (sur GitHub, le job `release`, dont `promote` est une étape).
+Rien n'est tagué ni déployé tant que `promote` n'a pas réussi.
+Voir [Simple, quand main a avancé](simple.mdx#quand-main-a-avancé-depuis-la-mr-de-release).
