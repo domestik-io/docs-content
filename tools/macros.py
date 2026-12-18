@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-from frontmatter import FrontmatterError, page_files, read_frontmatter
+from frontmatter import page_files
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 COMMENT = re.compile(r"\{/\*.*?\*/\}", re.DOTALL)
@@ -10,6 +10,9 @@ INLINE_CODE = re.compile(r"(`+)[^`\n]*?\1")
 # Balise JSX ou HTML : `<Nom ...>`, `<Nom />` ou `</Nom>`. Les autoliens (`<https://…>`) et les `<` isolés ne correspondent pas.
 TAG = re.compile(r"<(/?)([A-Za-z][\w.]*)(?=[\s/>])([^>]*)>")
 ID_ATTR = re.compile(r"""(?<![\w-])id=(?:"([^"]*)"|'([^']*)')""")
+# Ligne d'import/export ESM et accolade d'expression MDX (hors `\{`) : interdits hors commentaires et code.
+ESM_LINE = re.compile(r"^\s*(import|export)\b")
+EXPRESSION = re.compile(r"(?<!\\)\{")
 ATTR_NAME = re.compile(r"""([\w:.-]+)\s*=\s*(?:"[^"]*"|'[^']*')""")
 
 
@@ -56,15 +59,12 @@ def check_macros(root: Path) -> tuple[list[str], list[str]]:
     for path in files:
         rel = _rel(path, root)
         in_macros = path.parent == macro_dir
-        if in_macros:
-            try:
-                declared = read_frontmatter(path).get("macro")
-            except FrontmatterError:
-                declared = None  # signalé par le contrôle de frontmatter
-            else:
-                if declared != path.stem:
-                    errors.append(f"{rel}: 'macro' = {declared!r} ne correspond pas au nom du fichier ({path.stem!r})")
         text = strip_non_markup(path.read_text(encoding="utf-8"))
+        for number, line in enumerate(text.split("\n"), start=1):
+            if ESM_LINE.match(line):
+                errors.append(f"{rel}:{number}: import et export sont interdits (les macros s'appellent par <Macro id=\"…\" />)")
+            elif EXPRESSION.search(line):
+                errors.append(f"{rel}:{number}: expression MDX {{…}} interdite hors commentaire {{/*…*/}} et hors code (mettez-la en `code` ou échappez l'accolade avec \\{{)")
         for m in TAG.finditer(text):
             line = text.count("\n", 0, m.start()) + 1
             closing, name, attrs = m.group(1), m.group(2), m.group(3)

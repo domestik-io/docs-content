@@ -6,6 +6,18 @@ from pathlib import Path
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 PAGE_DIRS = ("fr", "en", "macros", "templates")
 EXCLUDED = ("AGENTS.md", "README.md")
+# Astro slugifie le nom du fichier (`v1.2` devient `v12`) alors que les liens ne font que le passer en minuscules.
+SLUG_NAME = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.mdx$")
+# Un scalaire YAML non quoté qui commence par l'un de ces caractères n'est pas du texte.
+YAML_INDICATORS = "[{&*!|>%@`"
+# Valeurs que YAML lit comme un nombre, un booléen, null ou une date.
+YAML_NON_STRING = re.compile(
+    r"^(?:true|false|yes|no|on|off|y|n|null|~"
+    r"|[-+]?(?:\d[\d_]*)(?:\.\d*)?(?:[eE][-+]?\d+)?|0x[0-9a-fA-F]+|0o[0-7]+|[-+]?\.(?:inf|nan)"
+    r"|\d{4}-\d{2}-\d{2}.*)$",
+    re.IGNORECASE,
+)
+TEXT_FIELDS = ("title", "description", "tags")
 
 
 class FrontmatterError(Exception):
@@ -20,6 +32,21 @@ def _unquote(v: str) -> str:
     if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
         return v[1:-1]
     return v
+
+
+def _yaml_problem(raw: str) -> str | None:
+    """Pourquoi Astro lirait mal cette valeur (YAML), ou None. `raw` est la valeur telle qu'écrite."""
+    if not raw or raw[0] in "\"'":
+        if raw and (len(raw) < 2 or raw[-1] != raw[0]):
+            return "a un guillemet ouvrant sans guillemet fermant : fermez-le"
+        return None
+    if raw[0] in YAML_INDICATORS or raw.startswith(("- ", "? ")):
+        return f"commence par {raw[0]!r}, un caractère réservé de YAML : mettez la valeur entre guillemets"
+    if ": " in raw or raw.endswith(":"):
+        return "contient ':' suivi d'une espace (YAML y voit une clé) : mettez la valeur entre guillemets"
+    if " #" in raw:
+        return "contient ' #' (YAML y voit un commentaire) : mettez la valeur entre guillemets"
+    return None
 
 
 def read_frontmatter(path: Path) -> dict:
@@ -39,7 +66,15 @@ def read_frontmatter(path: Path) -> dict:
         m = re.match(r"^(\s*)([A-Za-z_][\w-]*):\s*(.*)$", line)
         if not m:
             raise FrontmatterError(path, f"ligne {i + 1} illisible : {line!r}")
-        indent, key, val = len(m.group(1)), m.group(2), _unquote(m.group(3))
+        indent, key, raw = len(m.group(1)), m.group(2), m.group(3).strip()
+        problem = _yaml_problem(raw)
+        if problem:
+            raise FrontmatterError(path, f"ligne {i + 1} : la valeur de '{key}' {problem}")
+        if indent == 0 and key in TEXT_FIELDS and YAML_NON_STRING.match(raw):
+            raise FrontmatterError(
+                path, f"ligne {i + 1} : YAML lirait la valeur de '{key}' ({raw}) comme un nombre, un booléen ou une date : mettez-la entre guillemets"
+            )
+        val = _unquote(raw)
         if indent == 0:
             if val == "":
                 data[key], parent = {}, key
@@ -64,6 +99,12 @@ def page_files(root: Path) -> list[Path]:
     )
 
 
+def _check_name(path: Path) -> list[str]:
+    if SLUG_NAME.match(Path(path).name):
+        return []
+    return [f"{path}: nom de fichier invalide : utilisez des minuscules, des chiffres et des tirets, avec l'extension .mdx (ex. mon-guide.mdx)"]
+
+
 def _check_macro(path: Path, fm: dict) -> list[str]:
     """Une macro n'est pas une page : frontmatter `macro: <id>` (nom du fichier) et `description`."""
     errs = []
@@ -76,15 +117,15 @@ def _check_macro(path: Path, fm: dict) -> list[str]:
     return errs
 
 
-def check_page(path: Path) -> list[str]:
-    """Liste des erreurs de frontmatter de la page (vide si valide)."""
+def check_page(path: Path, root: Path) -> list[str]:
+    """Liste des erreurs de nom et de frontmatter de la page (vide si valide). `root` : racine du dépôt."""
+    errs = _check_name(path)
     try:
         fm = read_frontmatter(path)
     except FrontmatterError as e:
-        return [str(e)]
-    if Path(path).parent.name == "macros":
-        return _check_macro(path, fm)
-    errs = []
+        return [*errs, str(e)]
+    if Path(path).parent == Path(root) / "macros":
+        return [*errs, *_check_macro(path, fm)]
     for f in ("title", "description", "tags"):
         v = fm.get(f)
         if not isinstance(v, str) or not v.strip():

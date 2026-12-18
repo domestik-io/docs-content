@@ -87,13 +87,6 @@ class MacrosTest(unittest.TestCase):
         errors, _ = check_macros(root)
         self.assertTrue(any("macros/outer.mdx" in e and "macro" in e.lower() for e in errors), errors)
 
-    def test_rejects_macro_id_not_matching_file_name(self):
-        root = repo(self, {"fr/a.mdx": '<Macro id="attention-secrets" />\n'})
-        f = root / "macros" / "attention-secrets.mdx"
-        f.write_text(f.read_text(encoding="utf-8").replace("macro: attention-secrets", "macro: autre"), encoding="utf-8")
-        errors, _ = check_macros(root)
-        self.assertTrue(any("macros/attention-secrets.mdx" in e and "autre" in e for e in errors), errors)
-
     def test_rejects_data_id_attribute(self):
         root = repo(self, {"fr/a.mdx": '<Macro data-id="attention-secrets" />\n'})
         errors, _ = check_macros(root)
@@ -103,6 +96,26 @@ class MacrosTest(unittest.TestCase):
         root = repo(self, {"fr/a.mdx": '<Macro id="attention-secrets" class="x" />\n'})
         errors, _ = check_macros(root)
         self.assertTrue(any("class" in e for e in errors), errors)
+
+    def test_rejects_import_and_export_lines(self):
+        for line in ('import Foo from "./foo"', 'export const a = 1'):
+            with self.subTest(line=line):
+                root = repo(self, {"fr/a.mdx": f'{line}\n\n<Macro id="attention-secrets" />\n'})
+                errors, _ = check_macros(root)
+                self.assertTrue(any("fr/a.mdx:" in e and "import" in e for e in errors), errors)
+
+    def test_rejects_expression_outside_comment_and_code(self):
+        root = repo(self, {"fr/a.mdx": 'Valeur {1 + 1} ici.\n\n<Macro id="attention-secrets" />\n'})
+        errors, _ = check_macros(root)
+        self.assertTrue(any("fr/a.mdx:" in e and "expression" in e for e in errors), errors)
+
+    def test_accepts_braces_in_comment_code_and_escapes(self):
+        body = (
+            '{/*e2e : lot x*/}\n\nUn `${{ vars.X }}` en ligne et une accolade échappée \\{.\n\n'
+            '```yaml\nimport: {a: b}\n```\n\n<Macro id="attention-secrets" />\n'
+        )
+        errors, _ = check_macros(repo(self, {"fr/a.mdx": body}))
+        self.assertEqual(errors, [])
 
     def test_warns_on_unused_macro(self):
         root = repo(self, {"fr/a.mdx": "Aucune macro ici.\n"})

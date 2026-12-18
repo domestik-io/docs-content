@@ -6,7 +6,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := check
 
-CHECKS := lint-md frontmatter macros freshness links test-tools
+CHECKS := lint-md frontmatter macros menus freshness links test-tools
 RUN := docker compose run --rm tools make
 
 # Tag de domestik-ci dont fr/ci/reference/ est la copie.
@@ -24,6 +24,9 @@ frontmatter: ## Frontmatter des pages
 
 macros: ## Appels <Macro id>, balises JSX interdites, macros inutilisées
 	$(RUN) macros-in-container
+
+menus: ## Chaque page est citée une fois dans le menu de son domaine
+	$(RUN) menus-in-container
 
 freshness: ## Avertit pour les pages validées il y a plus de 6 mois (n'échoue jamais)
 	$(RUN) freshness-in-container
@@ -49,6 +52,9 @@ frontmatter-in-container:
 
 macros-in-container:
 	python3 tools/check-macros.py .
+
+menus-in-container:
+	python3 tools/check-menus.py .
 
 freshness-in-container:
 	python3 tools/check-freshness.py
