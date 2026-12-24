@@ -1,0 +1,4 @@
+{
+  // Une macro est un fragment sans titre : son frontmatter n'a pas de title, donc pas de H1 en première ligne.
+  "config": { "MD041": false }
+}

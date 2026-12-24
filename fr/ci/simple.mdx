@@ -1,0 +1,197 @@
+---
+title: "Flow Simple : de la branche au déploiement"
+description: "Ce que vous faites et ce que la CI Domestik exécute avec le flow Simple : une seule branche longue, main, et une MR de release tenue à jour par Domestik."
+tags: ci simple gitlab
+dates:
+  posted: 2026-12-16
+  validation: 2026-12-16
+---
+
+{/*e2e : lot ci-gitlab-simple, specs « 7.13-1: creating a Project with the simple flow sets up the CI » et « 7.13-4 bis » (domestik-operator test/e2e/ci_simple_test.go)*/}
+
+Le flow Simple (`spec.ci.flow: simple`) n'a qu'une branche longue : `main`.
+Vous travaillez sur des branches courtes, vous les mergez dans `main`, et Domestik prépare tout seul la release : une MR `domestik/release` qui porte la version suivante et le `CHANGELOG.md`.
+Le merge de cette MR met en production.
+
+Il n'y a pas de branche `develop`, pas de branche de release à créer, pas de staging : les environnements sont `dev` et `production`.
+
+> **Note** Le flow Simple n'a été joué de bout en bout que sur le GitLab de Domestik. Les procédures de cette page sont celles de GitLab. Le workflow GitHub existe (voir [Sur GitHub](#sur-github)), mais il n'est pas décrit pas à pas ici.
+
+Les noms de jobs sont ceux de GitLab (`domestik:test`, `domestik:build`…).
+Le flow est décrit dans [flow-simple](reference/flow-simple.mdx), et chaque composant dans la [référence](reference/index.mdx).
+
+## Le cycle en un coup d'œil
+
+```mermaid
+flowchart LR
+  B["branche de travail"] -->|"MR, merge commit"| M["main"]
+  M -->|"dev-sha déployé en dev"| R["MR domestik/release<br/>(CHANGELOG.md)"]
+  R -->|"merge commit"| P["main : tag vx.y.z + production"]
+```
+
+À chaque merge de travail sur `main`, la CI déploie en `dev`, puis ouvre ou met à jour la MR de release.
+Vous mergez cette MR quand vous voulez livrer.
+L'image mise en production est celle qui tourne déjà en `dev` : elle n'est pas reconstruite.
+
+## Tableau récapitulatif
+
+| Ce que vous faites | Jobs qui tournent (GitLab) | Image dans le registre | Environnement déployé |
+|---|---|---|---|
+| Pousser une branche (hors `main`), sans MR ouverte | `domestik:branch-rules`, `domestik:lint`, `domestik:test`, `domestik:build` (contrôle, rien n'est publié) | aucune | aucun |
+| Ouvrir une MR vers `main` | `domestik:branch-rules`, `domestik:lint`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan` | `build-<id du pipeline>` (temporaire) | aucun |
+| Merger une MR de travail dans `main` | `domestik:branch-rules`, `domestik:test`, `domestik:build`, `domestik:push`, `domestik:scan`, `domestik:deploy-dev`, `domestik:changelog` | `dev-<sha court>` | `dev` |
+| La MR de release `domestik/release` est ouverte ou mise à jour | `domestik:branch-rules`, `domestik:release-check` | aucune | aucun |
+| Merger la MR de release | `domestik:branch-rules`, `domestik:release-version`, `domestik:promote`, `domestik:release-tag`, `domestik:deploy-prod` | `x.y.z` (même digest que l'image `dev-<sha court>` d'où la MR de release est partie) | `production` (voir [Mise en production](#mise-en-production)) |
+
+Tous les pipelines se terminent par `domestik / status`, le seul check requis sur `main` côté GitHub ; côté GitLab, le pipeline doit réussir.
+`<sha court>` désigne les 8 premiers caractères du commit.
+
+Le flow Simple n'impose aucun nom de branche ni de cible de MR : `domestik:branch-rules` réussit toujours.
+
+## Livrer une modification : branche de travail vers main
+
+{/*e2e : lot ci-gitlab-simple, spec « 7.13-4 bis: a feat and a fix make a 0.2.0 release request with its CHANGELOG, and its merge reaches prod » (domestik-operator test/e2e/ci_simple_test.go, étape « feat: … is merged into main through a merge request »)*/}
+
+1. Créez une branche depuis `main`, avec le nom que vous voulez :
+
+   ```bash
+   git switch main
+   git pull
+   git switch -c feat/accueil
+   git push -u origin feat/accueil
+   ```
+
+2. Écrivez vos messages de commit en [Conventional Commits](https://www.conventionalcommits.org) : `feat: …`, `fix: …`, `feat!: …` (voir [Versions et changelog](#versions-et-changelog)). Ils décident du numéro de la prochaine version.
+3. Le push lance `domestik:lint`, `domestik:test` et `domestik:build`. L'image est construite pour vérifier que le build passe, mais rien n'est publié.
+4. Ouvrez une MR vers `main`. Tant qu'elle est ouverte, seul le pipeline de la MR tourne : il publie l'image temporaire `build-<id du pipeline>` et la fait analyser par `domestik:scan`.
+5. Quand le pipeline est vert, mergez la MR avec un merge commit (voir [Méthode de merge](#méthode-de-merge)).
+6. Le pipeline de `main` construit le commit de merge, publie `dev-<sha court>`, déploie en `dev` (`domestik:deploy-dev`), puis lance `domestik:changelog`.
+7. `domestik:changelog` ouvre la MR `domestik/release`, ou la met à jour si elle existe. Rien n'est ouvert s'il n'y a aucun commit depuis le dernier tag.
+
+Rien n'est publié dans le registre avant que `domestik:test` ait réussi.
+La MR de release n'est ouverte qu'une fois `main` testé, analysé et déployé en `dev`.
+
+## Mettre en production : merger la MR de release
+
+{/*e2e : lot ci-gitlab-simple, specs « 7.13-4 bis: the first release merge request is 0.1.0 and its merge tags v0.1.0 » et « 7.13-4 bis: a feat and a fix make a 0.2.0 release request with its CHANGELOG, and its merge reaches prod » (domestik-operator test/e2e/ci_simple_test.go)*/}
+
+1. Ouvrez la MR `domestik/release` (titre `chore(release): x.y.z`). Relisez la section `## [x.y.z]` de `CHANGELOG.md` : c'est la seule modification de la MR.
+2. Attendez que son pipeline soit vert. Il ne contient que `domestik:branch-rules` et `domestik:release-check`, qui échoue si la MR change autre chose que `CHANGELOG.md`.
+3. Mergez la MR avec un merge commit, **sans modifier le message de commit**.
+4. Le pipeline de `main` enchaîne :
+   - `domestik:release-version` lit la version dans la première entrée `## [x.y.z]` de `CHANGELOG.md` et vérifie que le tag `vx.y.z` est libre ;
+   - `domestik:promote` publie sous `x.y.z` l'image `dev-<sha court>` du commit d'où la MR de release est partie, sans reconstruire : même digest que ce qui tourne en `dev` ;
+   - `domestik:release-tag` crée le tag `vx.y.z` sur le commit de merge, seulement une fois `promote` réussi ;
+   - `domestik:deploy-prod` met à jour l'environnement de production avec `x.y.z`.
+
+Le tag `vx.y.z` est créé par la CI : ne le créez pas à la main.
+Sur GitLab, Domestik protège les tags `v*` : leur création est réservée aux Maintainers.
+Sur GitHub, un ruleset de tags interdit de supprimer ou de déplacer un tag `v*` quand l'offre le permet (dépôt public ou plan payant) ; sinon les tags ne sont pas protégés (voir [Modes dégradés](index.mdx#modes-dégradés)) : ne supprimez ni ne déplacez jamais un tag de version.
+Vous ne créez aucune branche de release : `domestik/release` est recréée par la CI à partir de `main` à chaque merge de travail, et il n'y en a qu'une à la fois.
+
+> **Attention** Ne modifiez pas le message de commit du merge. N'ajoutez aucun commit à la main sur `domestik/release`.
+>
+> La CI reconnaît le merge de la MR de release à son message. Il commence par `Merge branch 'domestik/release'` suivi d'un espace (merge commit), ou par `chore(release):` suivi d'un espace (squash). La casse compte.
+>
+> Sinon, la CI prend le merge pour un merge de travail. `domestik:changelog` échoue alors, plutôt que de rouvrir la même MR en boucle, avec l'erreur `HEAD only changes CHANGELOG.md (release x.y.z) but tag vx.y.z does not exist`. Rien n'est publié ni tagué.
+
+À propos de la production :
+
+> **Note** Évolution prévue : la mise en production passera par une Release du projet.
+
+## Quand main a avancé depuis la MR de release
+
+`domestik:promote` ne promeut que l'image qui tourne en `dev` : il vérifie que l'image candidate `dev-<sha court>` est bien celle déployée en `dev` (même digest que `envs/dev/image.yaml` du dépôt de configuration), et que son code est celui de `main`, `CHANGELOG.md` mis à part.
+Si vous mergez la MR de release alors que `main` a reçu un autre merge de travail depuis l'ouverture de la MR, `promote` échoue :
+
+```text
+[domestik] error: code differs from the validated image: <registre>/<projet>/<image>:dev-<sha court> is not built from this code; we never rebuild between validation and prod. Build a new candidate (rc) image from this code.
+```
+
+Aucun tag n'est créé et la production ne change pas.
+`<registre>/<projet>/<image>` est le dépôt de l'image du projet dans le registre.
+Le pipeline du nouveau merge de travail rafraîchit la MR `domestik/release`.
+Ce comportement vient du script `promote` ; l'e2e ne le joue pas (il joue le cas équivalent de Gitflow).
+
+Même chose si vous mergez la MR de release avant la fin du déploiement en `dev` du dernier merge de travail : l'image candidate n'est pas encore celle de `envs/dev/image.yaml`, et `promote` échoue avec un message qui demande de relancer le job après le déploiement en `dev`.
+Attendez que `domestik:deploy-dev` ait réussi, puis relancez le job `domestik:promote` (sur GitHub, le job `release`, dont `promote` est une étape) ou le pipeline de `main` : rien n'a été tagué ni déployé entre-temps.
+
+## Versions et changelog
+
+La version n'est jamais saisie : elle est calculée par `domestik:changelog` ([changelog](reference/changelog.mdx)) à partir des commits depuis le dernier tag `v*`.
+
+| Commits depuis le dernier tag | Version suivante |
+|---|---|
+| `feat` | mineure (`0.1.0` devient `0.2.0`) |
+| `fix` | correctif (patch) |
+| `!` après le type (`feat!:`) ou `BREAKING CHANGE:` en pied de message | majeure |
+| commit qui ne suit pas la convention | correctif (patch) ; rangé dans la section `Others` |
+
+La première version, quand le dépôt n'a aucun tag `v*`, est `0.1.0`, quels que soient les commits.
+Ensuite, un commit avec `!` ou un pied `BREAKING CHANGE:` fait passer en version majeure, y compris de `0.x` à `1.0.0`.
+
+`CHANGELOG.md` est regroupé par sections : `Features`, `Bug Fixes`, `Performance`, `Refactoring`, `Documentation`, `Tests`, `Build and CI`, `Miscellaneous`, et `Others`.
+Les commits `chore(release)` et les commits de merge n'y figurent pas.
+Les sections précédentes sont conservées.
+Un `cliff.toml` à la racine du dépôt remplace la configuration par défaut.
+
+La spec ci-gitlab-simple joue les cas `feat` et `fix` (première MR `0.1.0`, puis `0.2.0` avec `CHANGELOG.md`).
+Les règles pour `!`, `BREAKING CHANGE` et les commits hors convention sont celles du composant ; elles n'ont pas de spec dédiée.
+
+## Mise en production
+
+Aujourd'hui, la production est déployée par le merge de la MR de release `domestik/release` dans `main`.
+
+Avec `spec.ci.prodApproval: auto` (défaut), `domestik:deploy-prod` s'exécute dès que le tag est créé.
+Avec `manual`, sur GitLab, `domestik:deploy-prod` est un job manuel bloquant (`when: manual`) : l'image `x.y.z` et le tag existent déjà, seul le déploiement attend un clic dans le pipeline de `main`.
+Sur GitHub, le merge de la MR de release tague et promeut sans déployer : la mise en production se lance par *Run workflow* sur la branche `main` (onglet *Actions*, le workflow `domestik` (fichier `.github/workflows/domestik.yml`)), qui déploie la dernière version publiée.
+Si vous aviez déjà `prodApproval: manual` avant cette évolution, ce bouton n'existe qu'après le merge de la PR `domestik/ci-flow` que Domestik vous propose ; tant qu'elle n'est pas mergée, la mise en production ne part pas.
+Sur une offre GitHub avec relecteurs, l'environnement `production` demande en plus leur validation ; sur GitHub Free avec un dépôt privé, il n'y a pas de relecteurs, mais la prod ne part jamais seule.
+Ces actions manuelles ne sont pas couvertes par les tests e2e, qui jouent tous la prod en `auto`.
+La protection de l'environnement `production`, les replis sur GitLab CE/Free et sur GitHub Free, et la condition `ProdApprovalDegraded=True` sont décrits dans la section [Mise en production du flow Gitflow](gitflow.mdx#mise-en-production), qui vaut aussi pour Simple.
+
+## Branches protégées et jeton de release
+
+{/*e2e : lot ci-gitlab-simple, spec « 7.13-1: creating a Project with the simple flow sets up the CI » (domestik-operator test/e2e/ci_simple_test.go : main sans push direct)*/}
+
+Avec le flow Simple, Domestik ne protège que `main` :
+
+- pas de push direct, MR obligatoire (merge réservé aux Developers et plus) ;
+- pas de force push ;
+- une fois le fichier CI sur `main`, le pipeline doit réussir pour merger ; sur GitHub, le check `domestik / status` est requis.
+
+Les branches de travail ne sont pas protégées.
+La méthode de merge du projet GitLab est réglée sur « Merge commit ».
+
+`DOMESTIK_RELEASE_TOKEN` est la variable GitLab qui porte le jeton de release (project access token, créé et renouvelé par Domestik).
+Elle est protégée : GitLab ne la donne qu'aux pipelines des branches protégées.
+`DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` (accès au dépôt de configuration) le sont aussi.
+Les jobs qui les utilisent tournent sur `main`, qui est protégée.
+Les jobs `lint` et `test` ne reçoivent aucun identifiant Domestik ; seuls les identifiants du registre restent exposés aux pipelines de MR, pour publier l'image temporaire.
+`domestik:changelog` pousse `domestik/release` et ouvre la MR.
+`domestik:release-version` et `domestik:release-tag` lisent la version dans `CHANGELOG.md` et créent le tag par l'API.
+Une branche de travail n'a pas ce jeton, donc pas de changelog.
+
+## Méthode de merge
+
+Utilisez le **merge commit**, pour les MR de travail comme pour la MR de release.
+Avec un squash, `promote` prend l'image du parent du commit (`HEAD^1`) : si `main` a avancé depuis l'ouverture de la MR de release, c'est l'image du `main` le plus récent qui serait publiée, avec un `CHANGELOG.md` qui ne liste pas ces derniers commits.
+Avec un merge commit, `promote` refuse ce cas (voir [Quand main a avancé](#quand-main-a-avancé-depuis-la-mr-de-release)).
+
+## Sur GitHub
+
+Un workflow Simple existe pour GitHub (`simple.yml`).
+Il n'a pas été joué de bout en bout : seul le flow Gitflow l'a été sur GitHub.
+Cette page ne propose donc pas de procédure pas à pas pour GitHub.
+
+Les jobs du workflow sont `branch-rules`, `lint`, `test`, `build` (construction, publication et analyse de l'image), `release-check`, `deploy-dev`, `changelog`, `release` (étapes `release-version`, `promote`, `release-tag`), `deploy-prod` ou `deploy-prod-manual` (avec `prodApproval: manual`, lancé par *Run workflow* sur `main`), et `status`.
+Le check requis est `domestik / status`.
+La CI ouvre la PR de release avec le réglage « Allow GitHub Actions to create and approve pull requests », que Domestik active.
+
+## Pour aller plus loin
+
+- Référence du flow : [flow-simple](reference/flow-simple.mdx).
+- Composants cités : [branch-rules](reference/branch-rules.mdx), [build](reference/build.mdx), [push](reference/push.mdx), [scan](reference/scan.mdx), [promote](reference/promote.mdx), [release-tag](reference/release-tag.mdx), [changelog](reference/changelog.mdx), [deploy](reference/deploy.mdx).
+- Le flow à deux branches longues, avec staging : [flow Gitflow](gitflow.mdx).
+- Vue d'ensemble de la CI : [Comprendre sa CI](index.mdx).
+- Erreurs fréquentes : [Pièges courants](troubleshooting.mdx), en particulier le [squash merge](troubleshooting.mdx#un-squash-merge-fait-échouer-la-promotion).
