@@ -4,7 +4,7 @@ description: "Avec spec.source.provider generic, pour un GitLab que Domestik ne 
 tags: ci generic gitlab
 dates:
   posted: 2026-12-16
-  validation: 2026-12-16
+  validation: 2026-12-24
 ---
 
 Quand le dépôt de votre projet est sur un GitLab que Domestik ne gère pas, vous déclarez `spec.source.provider: generic`.
@@ -43,24 +43,34 @@ Il contient trois choses :
 ## Créer les variables CI
 
 Créez ces huit variables dans les réglages CI/CD de votre dépôt.
+Pour chacune, choisissez la portée dans le champ *Environment scope* (les environnements dont les jobs reçoivent la variable).
+Une entrée n'a qu'une portée : créez la même variable, avec la même valeur, une fois par environnement de la table.
 Masquez celles qui portent un secret.
 Protégez en plus les trois qui donnent accès au dépôt de configuration et au dépôt de code : elles ne seront alors données qu'aux pipelines des branches protégées (voir plus bas).
 
-| Variable | Contenu | Secret | Protégée |
-|---|---|---|---|
-| `DOMESTIK_REGISTRY` | Adresse du registre d'images | non | non |
-| `DOMESTIK_IMAGE` | Dépôt de l'image du projet dans le registre | non | non |
-| `DOMESTIK_REGISTRY_USER` | Identifiant du robot de publication | oui | non |
-| `DOMESTIK_REGISTRY_PASSWORD` | Mot de passe de ce robot | oui | non |
-| `DOMESTIK_CONFIG_REPO` | URL du dépôt de configuration | non | non |
-| `DOMESTIK_CONFIG_USER` | Identifiant du jeton de déploiement du dépôt de configuration | non (vous pouvez la masquer) | oui |
-| `DOMESTIK_CONFIG_TOKEN` | Jeton de déploiement du dépôt de configuration | oui | oui |
-| `DOMESTIK_RELEASE_TOKEN` | Jeton de release (voir plus bas) | oui | oui |
+| Variable | Contenu | Secret | Protégée | Environment scope |
+|---|---|---|---|---|
+| `DOMESTIK_REGISTRY` | Adresse du registre d'images | non | non | `*` |
+| `DOMESTIK_IMAGE` | Dépôt de l'image du projet dans le registre | non | non | `*` |
+| `DOMESTIK_REGISTRY_USER` | Identifiant du robot de publication | oui | non | `domestik-registry`, `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_REGISTRY_PASSWORD` | Mot de passe de ce robot | oui | non | `domestik-registry`, `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_CONFIG_REPO` | URL du dépôt de configuration | non | non | `*` |
+| `DOMESTIK_CONFIG_USER` | Identifiant du jeton de déploiement du dépôt de configuration | non (vous pouvez la masquer) | oui | `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_CONFIG_TOKEN` | Jeton de déploiement du dépôt de configuration | oui | oui | `dev`, `staging`, `production`, `prod` |
+| `DOMESTIK_RELEASE_TOKEN` | Jeton de release (voir plus bas) | oui | oui | `domestik-release` |
+
+`prod` n'est utile que si vous employez le composant `deploy` seul avec `env: prod`.
+Avec le flow Simple, `staging` n'est pas utilisé.
+La portée retire ces secrets aux jobs `lint` et `test`.
+
+Aucun secret ne doit garder une entrée de portée `*` : n'importe quel job la lirait.
+Si vous aviez déjà installé la CI, supprimez ces anciennes entrées à la main, Domestik ne touche pas à ce dépôt.
 
 Les identifiants du registre et du dépôt de configuration sont dans les deux Secrets que nomme le message.
 Le message donne en clair les valeurs qui ne sont pas des secrets : `DOMESTIK_REGISTRY`, `DOMESTIK_IMAGE` et `DOMESTIK_CONFIG_REPO`.
 Vous n'avez rien d'autre à demander à Domestik.
 Les identifiants du registre restent exposés aux pipelines de MR (ils servent à publier l'image temporaire d'une MR) : ne les protégez pas, au risque de casser ces pipelines.
+La portée a ses limites : voir [Limites des secrets](index.mdx#limites-des-secrets).
 
 > **Attention** Utilisez des valeurs réelles uniquement dans les réglages de votre forge. Ne copiez jamais ces valeurs dans un fichier du dépôt.
 
@@ -75,7 +85,7 @@ Créez un project access token de votre projet GitLab, avec :
 - les scopes `api` et `write_repository` (il pousse la branche, ouvre la MR et crée le tag) ;
 - une date d'expiration que vous notez pour le renouveler.
 
-Rangez-le dans une variable masquée **et** protégée.
+Rangez-le dans une variable masquée **et** protégée, de portée `domestik-release`.
 Sans la protection, n'importe quel pipeline de branche, y compris celui d'un Developer, pourrait lire un jeton qui écrit dans votre dépôt.
 
 ## Ajouter le fichier CI
