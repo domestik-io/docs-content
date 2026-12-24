@@ -10,7 +10,7 @@ CHECKS := lint-md frontmatter macros menus freshness links test-tools
 RUN := docker compose run --rm tools make
 
 # Tag de domestik-ci dont fr/ci/reference/ est la copie.
-CI_TAG ?= v1.2.0
+CI_TAG ?= v1.3.0
 
 .PHONY: check $(CHECKS) $(addsuffix -in-container,$(CHECKS)) sync-ci-docs check-ci-docs sync-ci-docs-in-container check-ci-docs-in-container
 
@@ -37,7 +37,7 @@ links: ## Liens relatifs et ancres (lychee hors ligne)
 test-tools: ## Tests unitaires des outils Python
 	$(RUN) test-tools-in-container
 
-sync-ci-docs: ## Régénère fr/ci/reference/ depuis domestik-ci au tag CI_TAG (défaut v1.2.0 ; réseau requis)
+sync-ci-docs: ## Régénère fr/ci/reference/ depuis domestik-ci au tag CI_TAG (défaut v1.3.0 ; réseau requis)
 	docker compose run --rm tools make sync-ci-docs-in-container CI_TAG=$(CI_TAG)
 
 check-ci-docs: ## Échoue si fr/ci/reference/ diffère d'une synchronisation fraîche au tag de .ci-tag (réseau requis, hors make check)
