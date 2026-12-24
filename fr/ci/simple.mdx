@@ -4,7 +4,7 @@ description: "Ce que vous faites et ce que la CI Domestik exécute avec le flow 
 tags: ci simple gitlab
 dates:
   posted: 2026-12-16
-  validation: 2026-12-16
+  validation: 2026-12-24
 ---
 
 {/*e2e : lot ci-gitlab-simple, specs « 7.13-1: creating a Project with the simple flow sets up the CI » et « 7.13-4 bis » (domestik-operator test/e2e/ci_simple_test.go)*/}
@@ -162,12 +162,14 @@ Avec le flow Simple, Domestik ne protège que `main` :
 
 Les branches de travail ne sont pas protégées.
 La méthode de merge du projet GitLab est réglée sur « Merge commit ».
+Sur GitLab, le nom de protection `main*` est réservé par Domestik (voir [Gitflow](gitflow.mdx#branches-protégées-et-jeton-de-release)).
 
 `DOMESTIK_RELEASE_TOKEN` est la variable GitLab qui porte le jeton de release (project access token, créé et renouvelé par Domestik).
 Elle est protégée : GitLab ne la donne qu'aux pipelines des branches protégées.
 `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN` (accès au dépôt de configuration) le sont aussi.
 Les jobs qui les utilisent tournent sur `main`, qui est protégée.
-Les jobs `lint` et `test` ne reçoivent aucun identifiant Domestik ; seuls les identifiants du registre restent exposés aux pipelines de MR, pour publier l'image temporaire.
+Chacun de ces secrets est aussi limité à des environnements : un job ne le reçoit que s'il déclare l'un d'eux.
+Les jobs `lint` et `test` ne reçoivent aucun secret Domestik ; les identifiants du registre, eux, restent accessibles aux pipelines de MR (voir [Qui reçoit les secrets](index.mdx#qui-reçoit-les-secrets), qui décrit aussi GitHub, et [Limites des secrets](index.mdx#limites-des-secrets)).
 `domestik:changelog` pousse `domestik/release` et ouvre la MR.
 `domestik:release-version` et `domestik:release-tag` lisent la version dans `CHANGELOG.md` et créent le tag par l'API.
 Une branche de travail n'a pas ce jeton, donc pas de changelog.

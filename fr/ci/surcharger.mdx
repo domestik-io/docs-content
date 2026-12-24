@@ -4,7 +4,7 @@ description: "Le fichier CI que Domestik écrit dans votre dépôt vous appartie
 tags: ci surcharge gitlab github
 dates:
   posted: 2026-12-16
-  validation: 2026-12-16
+  validation: 2026-12-24
 ---
 
 Le fichier CI de votre dépôt (`.gitlab-ci.yml` sur GitLab, `.github/workflows/domestik.yml` sur GitHub) vous appartient.
@@ -83,10 +83,16 @@ jobs:
     with:
       stack: node
       prod_approval: auto
-    secrets: inherit
+    secrets:
+      DOMESTIK_REGISTRY_USER: ${{ secrets.DOMESTIK_REGISTRY_USER }}
+      DOMESTIK_REGISTRY_PASSWORD: ${{ secrets.DOMESTIK_REGISTRY_PASSWORD }}
+      DOMESTIK_CONFIG_TOKEN: ${{ secrets.DOMESTIK_CONFIG_TOKEN }}
 ```
 
 Avec le flow Simple, le fichier appelle `simple.yml` et `on.push.branches` vaut `["**"]`.
+
+`secrets:` passe au workflow du catalogue les trois secrets dont il a besoin, par leur nom.
+Un fichier écrit auparavant peut contenir `secrets: inherit`, qui lui passe tous les secrets du dépôt : remplacez cette ligne par le bloc ci-dessus, Domestik ne réécrit pas votre fichier.
 
 ### Les entrées exposées par les flows
 
@@ -181,7 +187,34 @@ Le job `domestik / status`, dernier job du pipeline, attend tous les autres : si
 Pour qu'il retarde aussi un déploiement, ajoutez-le aux `needs` du job de déploiement concerné.
 Redéfinir `needs` remplace la liste entière : recopiez celle du flow, qui figure dans [flow-gitflow](reference/flow-gitflow.mdx) ou [flow-simple](reference/flow-simple.mdx), puis ajoutez votre job.
 
-Ce cas n'est pas couvert par les tests e2e.
+### Lire un secret Domestik dans votre job
+
+Les secrets sont limités à des environnements (voir [Qui reçoit les secrets](index.mdx#qui-reçoit-les-secrets)) : un job à vous qui ne déclare pas le bon `environment:` reçoit une variable vide ou absente.
+
+| Secret | Environnement à déclarer (GitLab) |
+|---|---|
+| `DOMESTIK_REGISTRY_USER`, `DOMESTIK_REGISTRY_PASSWORD` | `domestik-registry` |
+| `DOMESTIK_CONFIG_USER`, `DOMESTIK_CONFIG_TOKEN` | `dev`, `staging`, `production` ou `prod` |
+| `DOMESTIK_RELEASE_TOKEN` | `domestik-release` |
+
+Les environnements de déploiement donnent aussi les identifiants du registre.
+`action: access` donne les variables sans créer de déploiement :
+
+```yaml
+sbom:
+  stage: test
+  image: alpine:3.22
+  environment:
+    name: domestik-registry
+    action: access
+  script:
+    - test -n "$DOMESTIK_REGISTRY_USER"
+```
+
+Un job qui déclare un autre environnement (`qa` par exemple) ne reçoit aucune de ces variables : posez les vôtres dans cette portée.
+Les variables protégées restent réservées aux branches protégées.
+
+Ces cas ne sont pas couverts par les tests e2e.
 L'exemple complet est dans le [guide de surcharge](reference/guide-surcharge.mdx).
 
 ## Retirer un include ou écrire votre CI
@@ -204,6 +237,12 @@ Ce que vous pouvez faire :
 
 - ajouter vos propres jobs à côté du job `domestik`, dans le même fichier. Le check requis reste `domestik / status` ; un job à vous ne bloque le merge que si vous ajoutez son nom aux checks requis de la branche ;
 - remplacer le job `domestik` par vos propres jobs, qui appellent les actions du catalogue (`domestik-io/domestik-ci/actions/<composant>@v1`), par exemple `actions/test` avec son entrée `script`. Gardez un job nommé de façon à conserver le check `domestik / status`.
+
+Un job à vous qui lit `DOMESTIK_CONFIG_TOKEN` (par exemple avec `deploy`) doit déclarer `environment: dev`, `staging` ou `production` : sans lui, la variable est vide.
+Avec `env: prod`, déclarez `environment: production`.
+L'environnement n'accepte que ses branches de déploiement (voir [Qui reçoit les secrets](index.mdx#qui-reçoit-les-secrets)).
+Sur un dépôt privé en offre GitHub Free, le jeton reste un secret de dépôt.
+Les identifiants du registre sont des secrets de dépôt : un job qui ne lit qu'eux n'a pas besoin d'environnement.
 
 Aucun de ces cas n'est joué par les tests e2e : ils vérifient seulement que le workflow généré est en place et que le check `domestik / status` est vert sur un push dans `develop`.
 Chaque page de composant de la [référence](reference/index.mdx) donne un exemple d'appel de l'action.

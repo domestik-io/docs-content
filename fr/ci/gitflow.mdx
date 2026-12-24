@@ -4,7 +4,7 @@ description: "Ce que vous faites et ce que la CI Domestik exécute pour chaque b
 tags: ci gitflow gitlab github
 dates:
   posted: 2026-12-16
-  validation: 2026-12-16
+  validation: 2026-12-24
 ---
 
 {/*e2e : lot ci-gitlab-gitflow, specs « 7.13-1 » à « 7.13-4 » (domestik-operator test/e2e/ci_gitflow_test.go et ci_scenario_test.go) ; mêmes specs rejouées sur GitHub (lot ci-github, ci_github_test.go) et sur le GitLab d'un client (lot ci-client-sim, ci_clientsim_test.go)*/}
@@ -212,7 +212,7 @@ Aujourd'hui, la production est déployée par le merge de la branche `release/x.
 
 La valeur `spec.ci.prodApproval` du projet (entrée `prod_approval` du flow) décide si le déploiement attend une validation :
 
-- `auto` (défaut) : `domestik:deploy-prod` s'exécute dès que le tag `vx.y.z` est créé.
+- `auto` (défaut) : `domestik:deploy-prod` s'exécute dès que le tag `vx.y.z` est créé, sauf règle de protection que vous avez posée sur l'environnement (voir plus bas).
 - `manual` : le déploiement attend une action de votre part. L'image `x.y.z` et le tag `vx.y.z` existent déjà.
   - Sur GitLab, `domestik:deploy-prod` devient un job manuel bloquant : le déploiement attend votre clic dans le pipeline de `main`. Un merge sur `main` qui n'est pas une release affiche aussi ce job manuel : il ne ferait rien, vous pouvez l'ignorer.
   - Sur GitHub, le merge dans `main` tague et promeut l'image sans rien déployer. Pour mettre en production, ouvrez l'onglet *Actions* de votre dépôt, choisissez le workflow `domestik` (fichier `.github/workflows/domestik.yml`), puis *Run workflow* sur la branche `main`. Le job `deploy-prod-manual` déploie alors la dernière version publiée (le tag `v*` le plus récent de `main`). Lancé depuis une autre branche, le workflow ne déploie rien.
@@ -223,6 +223,13 @@ Ces actions manuelles ne sont pas couvertes par les tests e2e, qui jouent tous l
 Le job est rattaché à l'environnement `production`.
 Quand la plateforme le permet, Domestik protège cet environnement (GitLab Premium : déploiement réservé aux Maintainers ; GitHub : relecteurs obligatoires, les administrateurs du dépôt par défaut) pour que seules les personnes autorisées puissent valider.
 Sur GitHub, avec des relecteurs, l'environnement `production` demande leur validation en plus du lancement manuel du workflow.
+
+Sur GitHub, les règles de protection que vous posez vous-même sur les environnements `dev`, `staging` et `production` (relecteurs, délai d'attente) s'appliquent aussi aux déploiements automatiques : avec `auto`, le déploiement attend alors leur validation ou la fin du délai.
+
+Quand vous revenez de `manual` à `auto`, et que la validation avait été créée par Domestik, il la retire **tout entière** : sur GitHub, tous les relecteurs de `production`, y compris ceux que vous avez ajoutés ou mis à la place des siens ; sur GitLab, toute la protection de l'environnement `production`.
+Une validation qui existait avant que Domestik en pose une n'est pas touchée.
+Exception : pour un projet passé en `manual` avant cette évolution, le retour à `auto` retire aussi une validation que vous aviez posée ; pour la garder, retirez (ou faites retirer par Domestik) l'annotation `domestik.fr/prod-gate-set` du Project avant.
+La validation créée par Domestik peut rester si l'opérateur s'est arrêté juste après l'avoir posée : retirez-la alors à la main (GitLab : *Settings*, *CI/CD*, *Protected environments* ; GitHub : *Settings*, *Environments*, `production`).
 
 {/*e2e : lot ci-fast, spec « 7.4: a manual prod approval degrades where GitLab has no protected environments » (domestik-operator test/e2e/ci_test.go) : couvre la condition ProdApprovalDegraded sur GitLab sans environnements protégés ; la validation manuelle elle-même n'est pas jouée*/}
 
@@ -248,7 +255,13 @@ Domestik pose les protections suivantes dès la création du projet :
 | `release/*` et `hotfix/*` | poussées par les Maintainers seulement, sans MR obligatoire, pas de force push ; posé seulement si ces branches ne sont pas déjà protégées | aucune règle |
 | Tags `v*` | protégés : création réservée aux Maintainers | ruleset de tags : pas de suppression, pas de déplacement (si l'offre le permet) |
 
-Ces règles sont les seules que Domestik pose.
+En plus de ces règles, Domestik réserve sur GitLab les noms de protection `main*` et `develop*`.
+Quand il doit remplacer la protection de `main` ou de `develop`, il pose un instant une règle temporaire sous ce nom, qui interdit push et merge à tout le monde, puis la retire.
+Pendant ce court moment, les branches au nom proche (par exemple `maintenance`) refusent les push.
+N'utilisez pas ces deux noms : Domestik supprime une règle ainsi nommée qui interdit push et merge à tout le monde.
+Si une passe de l'opérateur est interrompue puis que le projet passe au flow Simple, une règle `develop*` peut rester : supprimez-la à la main.
+
+Ces règles sont les seules que Domestik pose sur les branches et les tags.
 Une protection que vous avez déjà réglée sur `release/*` ou `hotfix/*` est respectée.
 GitLab ne supprime pas une branche protégée une fois mergée : les Maintainers suppriment les branches de release à la main.
 
@@ -261,12 +274,14 @@ Il sert à trois jobs.
 `domestik:changelog` pousse `CHANGELOG.md` sur la branche de release.
 `domestik:release-version` et `domestik:release-tag` lisent la MR fusionnée et créent le tag par l'API.
 Il est protégé : GitLab ne le donne qu'aux pipelines des branches protégées (`main`, `develop`, `release/*`, `hotfix/*`).
-Il en va de même de `DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN`, qui donnent accès au dépôt de configuration : seuls les pipelines des branches protégées les reçoivent.
-Les jobs `lint` et `test` ne reçoivent aucun identifiant Domestik (voir [Comprendre sa CI](index.mdx#ce-que-domestik-gère)) ; seuls les identifiants du registre restent exposés aux pipelines de MR, pour publier l'image temporaire.
+Sa portée est limitée à l'environnement `domestik-release` : un job ne le reçoit que s'il le déclare.
+`DOMESTIK_CONFIG_USER` et `DOMESTIK_CONFIG_TOKEN`, qui donnent accès au dépôt de configuration, sont protégés eux aussi, et limités aux environnements de déploiement.
+Les jobs `lint` et `test` ne reçoivent aucun secret Domestik ; les identifiants du registre, eux, restent accessibles aux pipelines de MR, pour publier l'image temporaire. Qui peut merger peut aussi lire ces jetons : voir [Limites des secrets](index.mdx#limites-des-secrets).
 C'est pourquoi `release/*` et `hotfix/*` sont protégées, et pourquoi seuls les Maintainers peuvent les créer : si des Developers le pouvaient, l'un d'eux pourrait lire le jeton depuis une branche à lui.
 Une branche hors de ces motifs n'a donc pas de jeton, donc pas de changelog.
 
 Sur GitHub, il n'y a pas de jeton de release : `github.token` du workflow pousse le changelog et crée le tag.
+Pour le jeton du dépôt de configuration sur GitHub, voir [Qui reçoit les secrets](index.mdx#qui-reçoit-les-secrets) et [Limites des secrets](index.mdx#limites-des-secrets).
 
 ## Méthode de merge
 

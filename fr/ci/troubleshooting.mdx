@@ -4,7 +4,7 @@ description: "Les erreurs les plus fréquentes avec la CI et le déploiement Dom
 tags: ci depannage buildpacks laravel gitlab
 dates:
   posted: 2026-12-16
-  validation: 2026-12-16
+  validation: 2026-12-24
 ---
 
 Chaque section suit le même plan : le symptôme, la cause, la solution, un exemple minimal.
@@ -113,6 +113,8 @@ variable DOMESTIK_RELEASE_TOKEN is unset or empty
 Une branche hors de ces motifs n'a pas de jeton, donc pas de changelog.
 Avec le flow Gitflow, `domestik:branch-rules` refuse déjà un nom de branche hors convention : le cas se rencontre surtout dans un pipeline que vous avez écrit ou surchargé.
 
+Le jeton est aussi limité à l'environnement `domestik-release` : un job à vous qui ne le déclare pas ne le reçoit pas, même sur une branche protégée (voir [Un secret Domestik est vide dans un job](#un-secret-domestik-est-vide-dans-un-job)).
+
 **Solution.** Nommez la branche de release `release/x.y.z` (ou `hotfix/x.y.z`) : Domestik protège ces motifs et seuls les Maintainers peuvent les créer.
 
 {/*e2e : lot ci-gitlab-gitflow, spec « 7.13-1: creating a Project sets up the repository, the CI file, the protections and the secrets » (domestik-operator test/e2e/ci_gitflow_test.go : branches release et hotfix protégées, variable DOMESTIK_RELEASE_TOKEN) ; le message d'erreur vient du script changelog du catalogue v1.1.4, il n'est pas joué*/}
@@ -127,6 +129,42 @@ git push -u origin release/1.4.0
 ```
 
 Détails : [Branches protégées et jeton de release](gitflow.mdx#branches-protégées-et-jeton-de-release).
+
+## Un secret Domestik est vide dans un job
+
+**Symptôme.** Un job que vous avez ajouté ou surchargé échoue parce que `DOMESTIK_CONFIG_TOKEN` (ou un autre secret Domestik) est vide, par exemple avec `variable DOMESTIK_CONFIG_TOKEN is unset or empty`.
+
+**Cause.** Les secrets sont limités à des environnements. Un job qui n'en déclare pas, ou qui en déclare un autre (`qa` par exemple), ne les reçoit pas. Sur GitLab, `DOMESTIK_CONFIG_TOKEN` est en plus une variable protégée : une branche non protégée ou une MR ne la reçoit pas.
+
+**Solution.** Déclarez l'environnement dans le job. Pour `qa`, posez vos propres variables dans cette portée. La liste des environnements par secret est dans [Surcharger](surcharger.mdx#lire-un-secret-domestik-dans-votre-job). Sur GitHub, seul `DOMESTIK_CONFIG_TOKEN` est concerné.
+
+**Exemple.** Sur GitHub :
+
+```yaml
+jobs:
+  mon-deploiement:
+    runs-on: ubuntu-24.04
+    environment: dev
+```
+
+## Version du catalogue antérieure à 1.3.0
+
+**Symptôme.** Des jobs du catalogue échouent parce qu'un secret Domestik est vide, alors que la condition `CISecretsReady` du projet reste à `True`.
+
+**Cause.** Les secrets sont limités à des environnements. Le catalogue les déclare à partir de la version 1.3.0. Un fichier CI que vous avez épinglé à la main sur une version plus ancienne n'a donc plus les identifiants :
+
+- sur GitLab : les jobs `domestik:build`, `push`, `scan`, `promote`, `changelog`, `release-version` et `release-tag`, ainsi que `domestik:deploy` si vous utilisez le composant `deploy` seul ;
+- sur GitHub : les jobs `deploy-dev`, `deploy-staging` et `deploy-prod`, et le job `release` du flow Simple, qui n'ont plus `DOMESTIK_CONFIG_TOKEN`. Un dépôt privé en offre GitHub Free n'est pas concerné : il n'a pas d'environnements, le jeton y reste un secret de dépôt.
+
+**Solution.** Il faut la version 1.3.0 ou plus : suivez la version majeure, `@v1` sur GitHub et `@1` sur GitLab.
+
+**Exemple.** Sur GitHub :
+
+```yaml
+jobs:
+  domestik:
+    uses: domestik-io/domestik-ci/.github/workflows/gitflow.yml@v1
+```
 
 ## APP_KEY manquante sur Laravel
 
@@ -158,11 +196,17 @@ Générer une clé : `php artisan key:generate --show`, en local.
 
 **Cause.** `main` et `develop` sont créées sous une protection d'amorçage : seuls les Maintainers peuvent y pousser, sans MR.
 Domestik ne les resserre (MR obligatoire) qu'une fois que la forge a créé le pipeline de leur premier commit.
-Ce pipeline doit en effet acquérir les variables protégées du dépôt de configuration, et sur GitLab Free, resserrer une branche la déprotège un instant : un pipeline déjà créé garde ses variables, pas un pipeline à venir.
+Ce pipeline doit en effet recevoir les variables protégées du dépôt de configuration : Domestik attend qu'il existe avant de toucher à la protection de la branche.
 Tant que ce pipeline n'existe pas, Domestik attend, et il réessaie sans limite de temps.
 
 **Solution.** Patientez : la condition passe à `True` d'elle-même dès que le pipeline est créé. Un pipeline en attente d'un runner compte déjà comme créé.
 Si cela dure, vérifiez que le fichier CI déclenche bien un pipeline sur la branche nommée par le message, et que la CI du projet est activée (réglages du dépôt, CI/CD).
+
+Sur GitLab, si le commit attendu n'a jamais de pipeline (CI désactivée, commit marqué pour sauter la CI), l'attente ne se termine pas. Deux sorties :
+
+- activez la CI au besoin, puis lancez un pipeline sur ce commit, tant qu'il est encore la tête de la branche ;
+- ou retirez l'annotation du Project : `domestik.fr/ci-bootstrap-sha` pour `main`, `domestik.fr/develop-bootstrap-sha` pour `develop`. Demandez-le à Domestik si vous n'avez pas accès au Project. Pour `main`, l'attente s'arrête. Pour `develop`, elle s'arrête si la condition `CIConfigured` est à `True`. Sinon, Domestik peut noter de nouveau la tête de `develop` et attendre son pipeline : lancez alors un pipeline sur cette branche.
+
 Voir aussi [Comprendre sa CI](index.mdx#lire-les-conditions-du-projet).
 
 ## Un squash merge fait échouer la promotion
